@@ -234,6 +234,28 @@
   .sync-badge.err{background:#FBE3E3;color:var(--red);}
   .logout-mini{background:none;border:none;font-size:13px;color:var(--ink);
     text-decoration:underline;cursor:pointer;padding:4px 8px;}
+  /* --- Історія --- */
+  .history-list{display:flex;flex-direction:column;gap:10px;}
+  .h-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;
+    cursor:pointer;transition:transform .1s;}
+  .h-card:active{transform:scale(.99);}
+  .h-card .h-period{font-weight:800;font-size:16px;color:var(--ink);}
+  .h-card .h-meta{font-size:13px;color:var(--muted);margin-top:4px;}
+  .h-card .h-stats{display:flex;gap:12px;margin-top:10px;flex-wrap:wrap;}
+  .h-card .h-stat{background:#FDF3D6;padding:6px 10px;border-radius:8px;font-size:13px;font-weight:700;color:var(--ink);}
+  .h-card .h-stat.dmg{background:#FBE3E3;color:var(--red);}
+  .history-more-wrap{text-align:center;margin-top:16px;}
+  .history-more{background:none;border:2px solid var(--line);color:var(--ink);
+    padding:10px 20px;border-radius:12px;font-size:14px;font-weight:700;cursor:pointer;}
+  .history-empty{text-align:center;color:var(--muted);padding:30px 20px;font-size:15px;}
+  .h-view-hdr{background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:14px 16px;margin-bottom:14px;}
+  .h-view-hdr .h-period{font-weight:800;font-size:17px;}
+  .h-view-hdr .h-meta{font-size:13px;color:var(--muted);margin-top:4px;}
+  .h-view-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
+  .h-view-actions button{flex:1;min-width:140px;padding:11px;font-size:14px;font-weight:700;
+    border:2px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;cursor:pointer;}
+  .h-view-actions .del{border-color:var(--red);color:var(--red);}
 </style>
 <!-- Supabase JS SDK -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -286,6 +308,7 @@
   <button id="tabInspect" class="sel" onclick="switchTab('inspect')">Огляд</button>
   <button id="tabCars" onclick="switchTab('cars')">Авто</button>
   <button id="tabReport" onclick="switchTab('report')">Звіт</button>
+  <button id="tabHistory" onclick="switchTab('history')">Історія</button>
 </div>
 
 <!-- ВКЛАДКА: ОГЛЯД -->
@@ -333,6 +356,21 @@
     </div>
     <div id="reportText" class="report-box"></div>
     <div id="reportPhotos" class="report-photos"></div>
+  </div>
+</div>
+
+<!-- ВКЛАДКА: ІСТОРІЯ -->
+<div class="tabpane" id="paneHistory">
+  <div class="wrap screen active" id="historyListScreen">
+    <div class="section-title">Історія звітів</div>
+    <div id="historyList" class="history-list"></div>
+    <div class="history-more-wrap">
+      <button id="historyMoreBtn" class="history-more" style="display:none;">Показати старіше ▾</button>
+    </div>
+  </div>
+  <div class="wrap screen" id="historyViewScreen">
+    <button class="back" id="historyBackBtn">‹ До списку історії</button>
+    <div id="historyView"></div>
   </div>
 </div>
 
@@ -541,6 +579,175 @@ async function sbMarkSigned(){
   }catch(e){ console.error("signed mark error:", e); }
 }
 
+// ============================================================
+// ІСТОРІЯ — список підписаних звітів, перегляд, PDF, видалення
+// ============================================================
+let historyCache = [];     // усі завантажені записи
+let historyShowingAll = false; // чи натиснули "показати старіше"
+let historyCurrent = null; // відкритий у перегляді запис
+
+async function historyLoad(){
+  const listEl = document.getElementById("historyList");
+  const moreBtn = document.getElementById("historyMoreBtn");
+  // показати список (а не перегляд)
+  document.getElementById("historyListScreen").classList.add("active");
+  document.getElementById("historyViewScreen").classList.remove("active");
+  if(!sb){ listEl.innerHTML='<div class="history-empty">Немає інтернету. Історія доступна лише онлайн.</div>'; moreBtn.style.display="none"; return; }
+  listEl.innerHTML='<div class="history-empty">Завантаження…</div>';
+  try{
+    // за замовчуванням — 3 місяці
+    let q = sb.from("inspections").select("*").eq("status","signed").order("signed_at",{ascending:false});
+    if(!historyShowingAll){
+      const d=new Date(); d.setMonth(d.getMonth()-3);
+      const iso = d.toISOString();
+      q = q.gte("signed_at", iso);
+    }
+    const {data:rows, error} = await q;
+    if(error) throw error;
+    historyCache = rows || [];
+    historyRenderList();
+    moreBtn.style.display = historyShowingAll ? "none" : "";
+    moreBtn.textContent = "Показати старіше ▾";
+  }catch(e){
+    console.error("history load:", e);
+    listEl.innerHTML='<div class="history-empty">Помилка завантаження: '+(e.message||e)+'</div>';
+    moreBtn.style.display="none";
+  }
+}
+document.getElementById("historyMoreBtn").onclick = async ()=>{
+  historyShowingAll = true;
+  await historyLoad();
+};
+document.getElementById("historyBackBtn").onclick = ()=>{
+  document.getElementById("historyListScreen").classList.add("active");
+  document.getElementById("historyViewScreen").classList.remove("active");
+  window.scrollTo(0,0);
+};
+
+function historyRenderList(){
+  const el = document.getElementById("historyList");
+  if(!historyCache.length){
+    el.innerHTML = '<div class="history-empty">Поки що немає підписаних звітів.<br>Заповніть огляд і натисніть «Підписати та відправити», щоб він потрапив сюди.</div>';
+    return;
+  }
+  el.innerHTML="";
+  historyCache.forEach((r, idx)=>{
+    const card = document.createElement("div"); card.className="h-card";
+    // короткі підрахунки з cars
+    const num=v=>{const n=parseFloat(String(v||"").replace(",",".")); return isNaN(n)?0:n;};
+    const cars=r.cars||{};
+    let damaged=0, inspected=0, fines={"грн":0,"$":0,"€":0}, dmg={"грн":0,"$":0,"€":0};
+    Object.entries(cars).forEach(([p,c])=>{
+      if(c.clean!=null||c.overall!=null||c.oil!=null) inspected++;
+      const cost=num(c.damageCost), fine=num(c.fineSum);
+      const dcur=c.damageCur||"грн", fcur=c.fineCur||"грн";
+      const photos=(c.photos||[]).length;
+      if((c.damage&&c.damage.trim())||cost>0||photos>0) damaged++;
+      if(cost>0) dmg[dcur]=(dmg[dcur]||0)+cost;
+      if(fine>0) fines[fcur]=(fines[fcur]||0)+fine;
+    });
+    const fmt = obj=>{ const p=[]; ["грн","$","€"].forEach(c=>{ if(obj[c]>0) p.push(obj[c]+" "+c); }); return p.join(", ")||"0"; };
+    const period = isoToHuman(r.date_from)+" – "+isoToHuman(r.date_to);
+    const signedTime = r.signed_at ? formatSignedAt(r.signed_at) : "";
+    card.innerHTML =
+      '<div class="h-period">'+period+' • Тиждень '+r.week+'</div>'+
+      '<div class="h-meta">Підписав: '+(r.signer||"—")+(signedTime?(" • "+signedTime):"")+'</div>'+
+      '<div class="h-stats">'+
+        '<div class="h-stat">Оглянуто: '+inspected+'/'+Object.keys(cars).length+'</div>'+
+        (damaged?'<div class="h-stat dmg">Пошкоджено: '+damaged+'</div>':'')+
+        (Object.values(fines).some(v=>v>0)?'<div class="h-stat">Штрафи: '+fmt(fines)+'</div>':'')+
+        (Object.values(dmg).some(v=>v>0)?'<div class="h-stat">Вартість: '+fmt(dmg)+'</div>':'')+
+      '</div>';
+    card.onclick = ()=>historyOpen(idx);
+    el.appendChild(card);
+  });
+}
+function formatSignedAt(iso){
+  try{ const d=new Date(iso);
+    return String(d.getDate()).padStart(2,"0")+"."+String(d.getMonth()+1).padStart(2,"0")+"."+d.getFullYear()+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
+  }catch(e){ return iso; }
+}
+function historyOpen(idx){
+  historyCurrent = historyCache[idx];
+  if(!historyCurrent) return;
+  document.getElementById("historyListScreen").classList.remove("active");
+  document.getElementById("historyViewScreen").classList.add("active");
+  const view=document.getElementById("historyView");
+  view.innerHTML="";
+  // блок-шапка
+  const hdr=document.createElement("div"); hdr.className="h-view-hdr";
+  const period=isoToHuman(historyCurrent.date_from)+" – "+isoToHuman(historyCurrent.date_to);
+  hdr.innerHTML =
+    '<div class="h-period">'+period+' • Тиждень '+historyCurrent.week+'</div>'+
+    '<div class="h-meta">Підписав: '+(historyCurrent.signer||"—")+' • '+formatSignedAt(historyCurrent.signed_at)+'</div>'+
+    '<div class="h-view-actions">'+
+      '<button id="hDownload">⬇ Завантажити PDF</button>'+
+      '<button class="del" id="hDelete">🗑 Видалити</button>'+
+    '</div>';
+  view.appendChild(hdr);
+  // згенерувати картинку таблиці на основі даних з історії
+  // тимчасово підмінимо глобальні змінні і намалюємо, потім повернемо
+  historyPreviewPdf(historyCurrent, view);
+  document.getElementById("hDownload").onclick=()=>historyDownloadPdf(historyCurrent);
+  document.getElementById("hDelete").onclick=()=>historyDelete(historyCurrent);
+  window.scrollTo(0,0);
+}
+
+async function withHistoryState(r, fn){
+  const saved = {plates:plates.slice(), data, settings:{...settings}, signerName, lastSignStamp};
+  try{
+    plates = Object.keys(r.cars||{}).length ? Object.keys(r.cars) : plates;
+    data = r.cars || {};
+    settings = {from:r.date_from, to:r.date_to, week:r.week};
+    signerName = r.signer || signerName;
+    lastSignStamp = r.signed_at ? formatSignedAt(r.signed_at) : lastSignStamp;
+    return await fn();
+  } finally {
+    plates=saved.plates; data=saved.data; settings=saved.settings; signerName=saved.signerName; lastSignStamp=saved.lastSignStamp;
+  }
+}
+
+function historyPreviewPdf(r, container){
+  // синхронно, без await — використовуємо просту версію тільки для превʼю
+  const saved = {plates:plates.slice(), data, settings:{...settings}, signerName, lastSignStamp};
+  try{
+    plates = Object.keys(r.cars||{}).length ? Object.keys(r.cars) : plates;
+    data = r.cars || {};
+    settings = {from:r.date_from, to:r.date_to, week:r.week};
+    signerName = r.signer || signerName;
+    lastSignStamp = r.signed_at ? formatSignedAt(r.signed_at) : lastSignStamp;
+    const cv1 = drawReportCanvas(2);
+    const img1=document.createElement("img"); img1.src=cv1.toDataURL("image/jpeg",0.8);
+    img1.style.cssText="width:100%;border-radius:8px;border:1px solid #E3D8BC;margin-bottom:10px;";
+    container.appendChild(img1);
+    const cv2 = drawSummaryCanvas(2);
+    const img2=document.createElement("img"); img2.src=cv2.toDataURL("image/jpeg",0.8);
+    img2.style.cssText="width:100%;border-radius:8px;border:1px solid #E3D8BC;";
+    container.appendChild(img2);
+  } finally {
+    plates=saved.plates; data=saved.data; settings=saved.settings; signerName=saved.signerName; lastSignStamp=saved.lastSignStamp;
+  }
+}
+async function historyDownloadPdf(r){
+  await withHistoryState(r, async ()=>{
+    const pages = await collectPages();
+    const blob = buildPdfBlob(pages);
+    downloadBlob(blob, "Zvit_"+r.date_from+"_T"+r.week+".pdf");
+  });
+}
+async function historyDelete(r){
+  if(!confirm("Видалити цей звіт назавжди?\n\nПеріод: "+isoToHuman(r.date_from)+" – "+isoToHuman(r.date_to)+"\nТиждень: "+r.week)) return;
+  try{
+    const {error} = await sb.from("inspections").delete().eq("id", r.id);
+    if(error) throw error;
+    flashBadge("Видалено ✓");
+    // повернутись до списку і перезавантажити
+    document.getElementById("historyListScreen").classList.add("active");
+    document.getElementById("historyViewScreen").classList.remove("active");
+    await historyLoad();
+  }catch(e){ alert("Не вдалося видалити: "+(e.message||e)); }
+}
+
 // ---- Ініт: перевіряємо сесію ----
 (async function initAuth(){
   // підставити email як підказку — навіть якщо sb ще не готовий
@@ -651,15 +858,18 @@ function switchTab(name){
   document.getElementById("paneInspect").classList.toggle("active",name==="inspect");
   document.getElementById("paneCars").classList.toggle("active",name==="cars");
   document.getElementById("paneReport").classList.toggle("active",name==="report");
+  document.getElementById("paneHistory").classList.toggle("active",name==="history");
   document.getElementById("tabInspect").classList.toggle("sel",name==="inspect");
   document.getElementById("tabCars").classList.toggle("sel",name==="cars");
   document.getElementById("tabReport").classList.toggle("sel",name==="report");
+  document.getElementById("tabHistory").classList.toggle("sel",name==="history");
   // нижні панелі
   hideAllBars();
   if(name==="inspect"){
     if(document.getElementById("inspectScreen").classList.contains("active")) showBar("abInspectOne");
     else showBar("abInspectList");
   } else if(name==="report"){ buildReportView(); showBar("abReport"); }
+  else if(name==="history"){ historyLoad(); }
   window.scrollTo(0,0);
 }
 function hideAllBars(){ ["abInspectOne","abInspectList","abReport"].forEach(id=>document.getElementById(id).style.display="none"); }
