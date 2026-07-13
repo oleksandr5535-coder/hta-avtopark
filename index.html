@@ -66,11 +66,11 @@
   .weeks .lbl{align-self:center;font-size:13px;font-weight:700;margin-right:2px;}
 
   /* вкладки */
-  .tabs{display:flex;background:#fff;border-bottom:1px solid var(--line);position:sticky;
-    top:0;z-index:40;overflow-x:auto;-webkit-overflow-scrolling:touch;}
-  .tabs button{flex:1 0 auto;min-width:70px;padding:13px 8px;border:none;background:none;font-size:13px;font-weight:700;
-    color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;}
-  .tabs button.sel{color:var(--ink);border-bottom-color:var(--yellow-dark);}
+  .tabs{display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-bottom:1px solid var(--line);position:sticky;
+    top:0;z-index:40;}
+  .tabs button{padding:12px 4px;border:none;background:none;font-size:13px;font-weight:700;
+    color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .tabs button.sel{color:var(--ink);border-bottom-color:var(--yellow-dark);background:#FDF3D6;}
 
   .wrap{padding:16px;max-width:560px;margin:0 auto;}
   .screen,.tabpane{display:none;}
@@ -494,6 +494,10 @@
           <div class="w-val" id="wUsed">—</div>
         </div>
       </div>
+      <div class="w-card" style="margin-top:10px;">
+        <div class="w-lab">Витрачено на закупівлі</div>
+        <div class="w-val" id="wSpent" style="font-size:18px;">—</div>
+      </div>
       <div id="wAlert" class="w-alert" style="display:none;">
         ⚠ Залишок нижче порога — час замовляти
       </div>
@@ -513,6 +517,12 @@
       <div class="w-block-lab">Додати закупівлю:</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <input type="number" id="wPurchaseQty" class="qty-input" min="0" placeholder="Літрів" style="flex:1;min-width:100px;">
+        <input type="number" id="wPurchaseCost" class="qty-input" min="0" placeholder="Вартість, грн" style="flex:1;min-width:110px;">
+        <input type="date" id="wPurchaseDate" class="qty-input" style="flex:1;min-width:130px;">
+        <div class="t-type" id="wTypeBtns" style="width:100%;">
+          <button data-v="Зимовий">❄ Зимовий</button>
+          <button data-v="Літній">☀ Літній</button>
+        </div>
         <input type="text" id="wPurchaseNote" class="qty-input" placeholder="Примітка (необовʼязково)" style="flex:2;min-width:140px;">
         <button id="wPurchaseAdd" class="btn btn-primary" style="width:100%;padding:12px;">+ Додати закупівлю</button>
       </div>
@@ -1116,16 +1126,24 @@ function washerThreshold(){
 }
 
 async function washerLoad(){
+  // підставити поріг і дефолтну дату покупки (навіть офлайн)
+  document.getElementById("wThreshold").value = washerThreshold();
+  const wd=document.getElementById("wPurchaseDate");
+  if(wd && !wd.value) wd.value = isoToday();
   if(!sb){
     document.getElementById("wLog").innerHTML='<div class="w-empty">Немає інтернету. Облік омивача доступний лише онлайн.</div>';
     return;
   }
-  // підставити поріг
-  document.getElementById("wThreshold").value = washerThreshold();
+  // кнопки типу (одноразова прив'язка)
+  document.querySelectorAll("#wTypeBtns button").forEach(b=>{
+    if(!b._bound){ b._bound=true;
+      b.onclick=()=>{ document.querySelectorAll("#wTypeBtns button").forEach(x=>x.classList.remove("sel")); b.classList.add("sel"); };
+    }
+  });
   document.getElementById("wLog").innerHTML='<div class="w-empty">Завантаження…</div>';
   try{
     const {data:rows, error} = await sb.from("washer_stock")
-      .select("id, created_at, kind, liters, note, inspection_id, plate")
+      .select("id, created_at, kind, liters, note, inspection_id, plate, pdate, cost, wtype")
       .order("created_at", {ascending:false});
     if(error) throw error;
     washerRender(rows||[]);
@@ -1137,10 +1155,15 @@ async function washerLoad(){
 
 function washerRender(rows){
   // підрахунок
-  let purchased=0, used=0;
+  let purchased=0, used=0, spent=0, winterL=0, summerL=0;
   rows.forEach(r=>{
     const q = parseFloat(r.liters)||0;
-    if(r.kind==="purchase") purchased += q;
+    if(r.kind==="purchase"){
+      purchased += q;
+      spent += parseFloat(r.cost)||0;
+      if(r.wtype==="Зимовий") winterL += q;
+      else if(r.wtype==="Літній") summerL += q;
+    }
     else used += q;
   });
   const balance = purchased - used;
@@ -1148,6 +1171,8 @@ function washerRender(rows){
   document.getElementById("wBalance").textContent = balance.toFixed(1)+" л";
   document.getElementById("wPurchased").textContent = purchased.toFixed(1)+" л";
   document.getElementById("wUsed").textContent = used.toFixed(1)+" л";
+  const spentEl = document.getElementById("wSpent");
+  if(spentEl) spentEl.textContent = spent.toLocaleString("uk-UA")+" грн"+((winterL||summerL)?" • ❄"+winterL.toFixed(0)+"л ☀"+summerL.toFixed(0)+"л":"");
   const alert = document.getElementById("wAlert");
   alert.style.display = (balance <= thr) ? "" : "none";
   // журнал
@@ -1164,8 +1189,12 @@ function washerRender(rows){
     const dateStr = String(d.getDate()).padStart(2,"0")+"."+String(d.getMonth()+1).padStart(2,"0")+"."+d.getFullYear()+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
     let title, meta;
     if(r.kind==="purchase"){
-      title = "Закупівля";
-      meta = dateStr + (r.note?" • "+r.note:"");
+      title = "Закупівля"+(r.wtype?" • "+(r.wtype==="Зимовий"?"❄ ":"☀ ")+r.wtype:"");
+      const dparts=[];
+      if(r.pdate){ const pd=r.pdate.split("-"); dparts.push(pd[2]+"."+pd[1]+"."+pd[0]); } else dparts.push(dateStr);
+      if(r.cost) dparts.push(parseFloat(r.cost).toLocaleString("uk-UA")+" грн");
+      if(r.note) dparts.push(r.note);
+      meta = dparts.join(" • ");
     } else {
       title = "Залито в "+(r.plate||"—");
       meta = dateStr + (r.note?" • "+r.note:"");
@@ -1192,17 +1221,24 @@ async function washerAddPurchase(){
   const qtyStr = document.getElementById("wPurchaseQty").value;
   const note = document.getElementById("wPurchaseNote").value.trim();
   const qty = parseFloat(qtyStr);
+  const cost = parseFloat(document.getElementById("wPurchaseCost").value)||null;
+  const pdate = document.getElementById("wPurchaseDate").value || isoToday();
+  const typeBtn = document.querySelector("#wTypeBtns button.sel");
+  const wtype = typeBtn ? typeBtn.dataset.v : null;
   if(!qty || qty<=0){ alert("Введіть кількість літрів."); return; }
   if(!sb){ alert("Немає з'єднання з базою."); return; }
   const btn = document.getElementById("wPurchaseAdd");
   btn.disabled=true; const old=btn.textContent; btn.textContent="Додаю…";
   try{
     const {error} = await sb.from("washer_stock").insert({
-      kind:"purchase", liters:qty, note: note||null
+      kind:"purchase", liters:qty, note: note||null,
+      pdate: pdate, cost: cost, wtype: wtype
     });
     if(error) throw error;
     document.getElementById("wPurchaseQty").value="";
+    document.getElementById("wPurchaseCost").value="";
     document.getElementById("wPurchaseNote").value="";
+    document.querySelectorAll("#wTypeBtns button").forEach(b=>b.classList.remove("sel"));
     flashBadge("Закупівлю додано ✓");
     await washerLoad();
   }catch(e){ alert("Помилка: "+(e.message||e)); }
@@ -1365,7 +1401,7 @@ function carStatRender(plate){
     if(c.coolant==="no" && c.coolantAdd) refills.push({period, kind:"Охолоджувальна", qty:c.coolantAdd});
     if(c.brake==="no" && c.brakeAdd) refills.push({period, kind:"Гальмівна", qty:c.brakeAdd});
     // оцінки
-    grades.push({period, clean:c.clean, chassis:c.chassis, overall:c.overall,
+    grades.push({period, clean:c.clean, chassis:c.chassis, chassisFix:c.chassisFix,
       oil:c.oil, coolant:c.coolant, brake:c.brake, fuel:c.fuel, dvr:c.dvr});
   });
   // Омивач: з washer_stock
@@ -1430,7 +1466,7 @@ function carStatRender(plate){
     const yn = v=>v==="yes"?"✓":(v==="no"?"✕":"—");
     const sc = v=>v!=null?v:"—";
     const body =
-      "Чистота: <b>"+sc(g.clean)+"</b> • Ходова: <b>"+sc(g.chassis)+"</b> • Загальний: <b>"+sc(g.overall)+"</b><br>"+
+      "Чистота: <b>"+sc(g.clean)+"</b> • Ходова: <b>"+sc(g.chassis)+"</b>"+(g.chassisFix?" — <i>"+g.chassisFix+"</i>":"")+"<br>"+
       "Масло: "+yn(g.oil)+" • Охолодж.: "+yn(g.coolant)+" • Гальм.: "+yn(g.brake)+" • Бензин: "+yn(g.fuel)+" • Реєстратор: "+yn(g.dvr);
     return {cls:"", date:g.period, body};
   })));
@@ -1466,13 +1502,21 @@ function normPlate(p){
 }
 const CAR_INFO = {"ВС0700МС": {"model": "Volkswagen polo", "vin": "XW8ZZZ61ZJG040194", "year": "2018", "color": "Білий"}, "ВС2382ТР": {"model": "Toyota Corolla", "vin": "NMTBZ4BE70R087552", "year": "2021", "color": "Білий"}, "ВС7773НХ": {"model": "Toyota Corolla", "vin": "NMTBT9JE10R033065", "year": "2016", "color": "Сірий"}, "ВС0734ТА": {"model": "Toyota Corolla", "vin": "NMTBE9BE70R104083", "year": "2021", "color": "Чорний"}, "ВС1449ХВ": {"model": "Toyota Corolla", "vin": "SB1Z93BE30E223339", "year": "2021", "color": "Чорний"}, "ВС9420ХЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R043226", "year": "2020", "color": "Сірий"}, "ВС9266КХ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE10R056457", "year": "2020", "color": "Білий"}, "ВС8132ТН": {"model": "Hyundai Kona", "vin": "KMHK381EGLU011216", "year": "2019", "color": "Темно-сірий"}, "ВС9109РР": {"model": "Toyota Corolla", "vin": "NMTBZ4BE60R148843", "year": "2022", "color": "Білий"}, "ВС6846УА": {"model": "Nissan Sylphy", "vin": "LGBH1YEA0KY755792", "year": "2019", "color": "Білий"}, "КА5072НА": {"model": "Kia Ceed", "vin": "U5YH5816BNL124354", "year": "2022", "color": "Білий"}, "ВС2958РК": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R085170", "year": "2021", "color": "Білий"}, "ВС8021МЕ": {"model": "Hyundai accent", "vin": "MALC741BBMM269903", "year": "2021", "color": "Темно-сірий"}, "ВС9234МІ": {"model": "Hyundai accent", "vin": "MALC741BBMM269935", "year": "2021", "color": "Чорний"}, "ВС9469ТЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE10R119072", "year": "2021", "color": "Зелений"}, "ВС9586ТЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R115638", "year": "2021", "color": "Білий"}, "ВС3281ХВ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE80R104018", "year": "2021", "color": "Сірий"}, "ВС6273ХС": {"model": "Toyota Corolla", "vin": "SB1Z93BE80E257101", "year": "2021", "color": "Білий"}, "ВС9737ХС": {"model": "Toyota Corolla Cross Hybrid", "vin": "JTNABACBX0J001289", "year": "2022", "color": "Білий"}, "ВС0459МО": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R016530", "year": "2019", "color": "Білий"}, "ВС5660ХЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE90R059851", "year": "2020", "color": "Білий"}, "ВС5661ХЕ": {"model": "Toyota Corolla Hybrid", "vin": "NMTBZ4BE50R103506", "year": "2021", "color": "Сірий"}, "ВС4993ХЕ": {"model": "Toyota Corolla Hybrid", "vin": "NMTBZ4BE40R118644", "year": "2021", "color": "Сірий"}, "ВС5622ХН": {"model": "Toyota Corolla", "vin": "NMTBZ4BE80R084207", "year": "2021", "color": "Чорний"}, "ВС5662ХН": {"model": "Toyota Corolla", "vin": "SB1Z93BE70E196159", "year": "2021", "color": "Білий"}, "ВС9003ХН": {"model": "Toyota Prius", "vin": "JTDADABU4P3006522", "year": "2023", "color": "Чорний"}};
 const IMPORT_TECH = {"ВС2958РК": {"ins": {"num": "EP-231704975", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-08-18", "type": "Таксі"}, "to": {"end": "2026-08-18", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 128265.0, "lastDate": null, "history": []}, "manualKm": 136886.0}, "ВС9234МІ": {"ins": {"num": "EP-232609308", "co": "ПАТ ТАС", "cost": 24806, "end": "2026-09-24", "type": "Таксі"}, "to": {"end": "2026-09-25", "cost": 2500}, "oil": {"interval": 10000.0, "lastKm": 137149.0, "lastDate": null, "history": []}, "manualKm": 137149.0}, "ВС5662ХН": {"ins": {"num": "234134915", "co": "ПАТ ТАС", "cost": 2527, "end": "2026-11-28", "type": "Звичайна"}, "oil": {"interval": 15000.0, "lastKm": 95624.0, "lastDate": null, "history": []}, "manualKm": 99230.0}, "ВС9737ХС": {"ins": {"num": "ЕР-236215118", "co": "ПАТ ТАС", "cost": 15371.48, "end": "2027-02-15", "type": "Таксі"}, "to": {"end": "2027-02-16", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 82048.0, "lastDate": null, "history": []}, "manualKm": 85048.0}, "ВС0700МС": {"ins": {"num": "EP-231554193", "co": "ПАТ ТАС", "cost": 24806, "end": "2026-08-12", "type": "Таксі"}, "to": {"end": "2027-02-18", "cost": 2500}, "oil": {"interval": 10000.0, "lastKm": 160511.0, "lastDate": null, "history": []}, "manualKm": 165532.0}, "КА5072НА": {"ins": {"num": "EP-231704924", "co": "ПАТ ТАС", "cost": 22325, "end": "2026-08-18", "type": "Таксі"}, "to": {"end": "2026-08-13", "cost": 2900}, "oil": {"interval": 10000.0, "lastKm": 114588.0, "lastDate": null, "history": []}, "manualKm": 124435.0}, "ВС9109РР": {"ins": {"num": "ЕР-233087076", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-10-15", "type": "Таксі"}, "to": {"end": "2026-10-14", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 132181.0, "lastDate": null, "history": []}, "manualKm": 135909.0}, "ВС6846УА": {"ins": {"num": "239083566", "co": "ПАТ ТАС", "cost": 31880, "end": "2027-05-30", "type": "Таксі"}, "to": {"end": "2026-08-14", "cost": 1200}}, "ВС9586ТЕ": {"ins": {"num": "EP-231125371", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-07-27", "type": "Таксі"}, "to": {"end": "2026-07-29", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 122685.0, "lastDate": null, "history": []}, "manualKm": 122685.0}, "ВС5661ХЕ": {"ins": {"num": "238376139", "co": "ПАТ ТАС", "cost": 27739, "end": "2027-05-05", "type": "Звичайна"}, "to": {"end": "2027-05-06", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 66929.0, "lastDate": null, "history": []}, "manualKm": 70935.0}, "ВС6273ХС": {"ins": {"num": "235602807", "co": "ПАТ ТАС", "cost": 26279, "end": "2027-01-18", "type": "Таксі"}, "to": {"end": "2027-01-16", "cost": 2512.56}, "oil": {"interval": 15000.0, "lastKm": 114907.0, "lastDate": null, "history": []}, "manualKm": 114907.0}, "ВС8021МЕ": {"ins": {"num": "239242063", "co": "ПАТ ТАС", "cost": 25049, "end": "2027-06-02", "type": "Таксі"}, "to": {"end": "2026-07-11", "cost": 2900}, "oil": {"interval": 10000.0, "lastKm": 148655.0, "lastDate": null, "history": []}, "manualKm": 151916.0}, "ВС4993ХЕ": {"ins": {"num": "238629815", "co": "ПАТ ТАС", "cost": 5840, "end": "2027-05-12", "type": "Звичайна"}, "oil": {"interval": 15000.0, "lastKm": 17288.0, "lastDate": null, "history": []}, "manualKm": 19761.0}, "ВС8132ТН": {"ins": {"num": "ЕР-235826578", "co": "ПАТ ТАС", "cost": 22212.51, "end": "2027-01-30", "type": "Таксі"}, "to": {"end": "2027-01-27", "cost": 2512.56}, "oil": {"interval": 15000.0, "lastKm": 83116.0, "lastDate": null, "history": []}, "manualKm": 89007.0}, "ВС9469ТЕ": {"ins": {"num": "EP-231940940", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-08-27", "type": "Таксі"}, "to": {"end": "2026-08-28", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 91713.0, "lastDate": null, "history": []}, "manualKm": 103581.0}, "ВС5660ХЕ": {"ins": {"num": "EP-236966511", "co": "USG", "cost": 6302, "end": "2026-12-23", "type": "Звичайна"}, "to": {"end": "2027-05-25", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 82721.0, "lastDate": null, "history": []}, "manualKm": 83792.0}, "ВС2382ТР": {"ins": {"num": "EP-231163674", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-07-28", "type": "Таксі"}, "to": {"end": "2026-07-25", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 83218.0, "lastDate": null, "history": []}, "manualKm": 91513.0}, "ВС0459МО": {"ins": {"num": "238199070", "co": "ПАТ ТАС", "cost": 16145, "end": "2027-04-29", "type": "Таксі"}, "to": {"end": "2027-02-18", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 129285.0, "lastDate": null, "history": []}, "manualKm": 133446.0}, "ВС9420ХЕ": {"ins": {"num": "EP-230386716", "co": "ПАТ ТАС", "cost": 5256, "end": "2027-06-29", "type": "Звичайна"}, "to": {"end": "2027-06-30", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 164112.0, "lastDate": null, "history": []}, "manualKm": 176329.0}, "ВС9003ХН": {"oil": {"interval": 15000.0, "lastKm": null, "lastDate": null, "history": []}}, "ВС3281ХВ": {"ins": {"num": "EP-234151548", "co": "ПАТ ТАС", "cost": 7150, "end": "2026-11-28", "type": "Таксі"}, "to": {"end": "2027-07-08", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 43228.0, "lastDate": null, "history": []}, "manualKm": 43228.0}, "ВС5622ХН": {"ins": {"num": "232788021", "co": "Арсенал", "cost": 4638, "end": "2026-10-02", "type": "Звичайна"}, "oil": {"interval": 15000.0, "lastKm": 57015.0, "lastDate": null, "history": []}, "manualKm": 58835.0}, "ВС1449ХВ": {"ins": {"num": "EP-233781506", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-11-16", "type": "Таксі"}, "to": {"end": "2026-11-14", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 133096.0, "lastDate": null, "history": []}, "manualKm": 133550.0}, "ВС0734ТА": {"ins": {"num": "ЕР-236454491", "co": "ПАТ ТАС", "cost": 22544, "end": "2027-02-27", "type": "Таксі"}, "to": {"end": "2027-03-02", "cost": 2500}, "oil": {"interval": 10000.0, "lastKm": 132502.0, "lastDate": null, "history": []}, "manualKm": 139022.0}, "ВС9266КХ": {"ins": {"num": "234722031", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-12-22", "type": "Таксі"}, "to": {"end": "2026-12-23", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 148472.0, "lastDate": null, "history": []}, "manualKm": 156141.0}};
-function carInfoFor(plate){ return CAR_INFO[normPlate(plate)] || null; }
+function carInfoFor(plate){
+  // ручні правки менеджера (techData) мають пріоритет над довідником з файлів
+  const t = (typeof techData!=="undefined") && techData[plate];
+  const override = t && t.info;
+  const base = CAR_INFO[normPlate(plate)] || null;
+  if(override && base) return Object.assign({}, base, override);
+  return override || base;
+}
 
 // ============================================================
 // ТЕХ. СТАН — страховка, техогляд, заміна масла
 // ============================================================
-let techData = {};        // {plate: {ins:{num,cost,type,end}, to:{end,cost}, oil:{interval,lastKm,lastDate}, manualKm}}
+let techData = {};        // {plate: {info, ins, to, oil, services, manualKm}}
 let techInspections = null; // кеш підписаних звітів для пробігів
+let techOpenAfterLoad = null; // авто, яке відкрити одразу після завантаження (нове)
 
 async function techLoad(){
   document.getElementById("techListScreen").classList.add("active");
@@ -1501,6 +1545,10 @@ async function techLoad(){
       try{ await sb.from("app_state").upsert({key:"cartech", value:techData}); }catch(e){ console.warn("seed save:", e); }
     }
     techRenderList();
+    if(techOpenAfterLoad){
+      const p = techOpenAfterLoad; techOpenAfterLoad = null;
+      techOpen(p);
+    }
   }catch(e){
     console.error("tech load:", e);
     list.innerHTML='<div class="w-empty">Помилка: '+(e.message||e)+'</div>';
@@ -1560,6 +1608,10 @@ function techRenderList(){
         techBadge("Масло", oilLeft, "км", 1000)+
         techBadge("Страховка", insDays, "дн", 30)+
         techBadge("Техогляд", toDays, "дн", 30)+
+        ((t.services||[]).map(svc=>{
+          const l=techSvcLeft(p,svc);
+          return l&&l.val!==null?techBadge(svc.name, l.val, l.unit, l.warn):"";
+        }).join(""))+
       '</div>';
     card.onclick=()=>techOpen(p);
     list.appendChild(card);
@@ -1572,22 +1624,25 @@ function techOpen(plate){
   const t = techData[plate] || {};
   const ins = t.ins||{}, to = t.to||{}, oil = t.oil||{};
   const curKm = techCurrentKm(plate);
-  const info = carInfoFor(plate);
+  const info = carInfoFor(plate) || {};
   const oilHist = (oil.history||[]).slice().reverse();
   const box = document.getElementById("techEdit");
   box.innerHTML =
     '<div class="cs-plate">'+plate+'</div>'+
-    (info?
     '<div class="t-form-block">'+
       '<div class="t-form-title">Про авто</div>'+
-      '<div style="font-size:15px;font-weight:700;">'+info.model+'</div>'+
-      '<div style="font-size:13px;color:#7A6F50;margin-top:2px;">'+[info.year,info.color].filter(Boolean).join(" • ")+'</div>'+
+      '<label class="t-lab">Марка, модель:</label>'+
+      '<input type="text" id="tModel" placeholder="напр. Toyota Corolla" value="'+(info.model||"")+'">'+
+      '<label class="t-lab">Рік випуску:</label>'+
+      '<input type="text" id="tYear" placeholder="напр. 2021" value="'+(info.year||"")+'">'+
+      '<label class="t-lab">Колір:</label>'+
+      '<input type="text" id="tColor" placeholder="напр. Білий" value="'+(info.color||"")+'">'+
       '<label class="t-lab">VIN-код (для підбору запчастин):</label>'+
       '<div style="display:flex;gap:8px;">'+
-        '<input type="text" id="tVin" readonly value="'+info.vin+'" style="flex:1;font-family:monospace;font-size:14px;">'+
+        '<input type="text" id="tVin" placeholder="17 символів" value="'+(info.vin||"")+'" style="flex:1;font-family:monospace;font-size:14px;">'+
         '<button class="w-mini-btn" id="tVinCopy">Копіювати</button>'+
       '</div>'+
-    '</div>':'')+
+    '</div>'+
     '<div class="t-form-block">'+
       '<div class="t-form-title">Пробіг</div>'+
       '<div class="t-mileage-note">Актуальний пробіг: <b>'+(curKm?Math.round(curKm).toLocaleString("uk-UA")+" км":"невідомий")+'</b></div>'+
@@ -1613,6 +1668,19 @@ function techOpen(plate){
         '<label class="t-lab" style="margin-top:14px;">Історія замін:</label>'+
         oilHist.map(h=>'<div class="cs-entry refill"><div class="cs-entry-date">'+(h.date?isoToHuman(h.date):"—")+'</div><div class="cs-entry-body">Заміна на пробігу <b>'+Math.round(h.km).toLocaleString("uk-UA")+' км</b></div></div>').join('')
       :'')+
+    '</div>'+
+    '<div class="t-form-block">'+
+      '<div class="t-form-title">Додаткове обслуговування</div>'+
+      '<div id="tSvcList"></div>'+
+      '<label class="t-lab" style="margin-top:14px;">Додати нове:</label>'+
+      '<input type="text" id="tSvcName" placeholder="Назва (напр. Заміна антифризу)">'+
+      '<label class="t-lab">Інтервал (км) — якщо по пробігу:</label>'+
+      '<input type="number" id="tSvcInterval" min="0" placeholder="напр. 40000">'+
+      '<label class="t-lab">Пробіг останнього виконання (км):</label>'+
+      '<input type="number" id="tSvcLastKm" min="0" placeholder="напр. 120000">'+
+      '<label class="t-lab">Або наступна дата — якщо по часу:</label>'+
+      '<input type="date" id="tSvcNextDate">'+
+      '<button class="t-save" id="tSvcAdd" style="margin-top:12px;background:#fff;border:2px solid var(--yellow-dark);">+ Додати обслуговування</button>'+
     '</div>'+
     '<div class="t-form-block">'+
       '<div class="t-form-title">Страховка</div>'+
@@ -1696,6 +1764,9 @@ function techOpen(plate){
     }catch(e){ alert("Помилка: "+(e.message||e)); }
   };
   document.getElementById("tSaveBtn").onclick=()=>techSave(plate);
+  // додаткове обслуговування
+  techRenderServices(plate);
+  document.getElementById("tSvcAdd").onclick = ()=>techSvcAdd(plate);
   techUpdateStatuses(plate);
   window.scrollTo(0,0);
 }
@@ -1709,6 +1780,13 @@ function techReadForm(){
   const plateNow = document.querySelector("#techEdit .cs-plate");
   const prev = plateNow && techData[plateNow.textContent] || {};
   return {
+    info:{
+      model: document.getElementById("tModel").value.trim()||null,
+      vin: document.getElementById("tVin").value.trim()||null,
+      year: document.getElementById("tYear").value.trim()||null,
+      color: document.getElementById("tColor").value.trim()||null
+    },
+    services: prev.services || [],
     manualKm: parseFloat(document.getElementById("tManualKm").value)||null,
     oil:{
       interval: interval||null,
@@ -1773,6 +1851,109 @@ async function techSave(plate){
   finally{ btn.disabled=false; btn.textContent=old; }
 }
 
+// ---- Додаткове обслуговування (власні види ТО) ----
+function techSvcLeft(plate, svc){
+  if(svc.intervalKm && svc.lastKm){
+    const cur = techCurrentKm(plate);
+    if(cur) return {val:(parseFloat(svc.lastKm)+parseFloat(svc.intervalKm))-cur, unit:"км", warn:1000};
+  }
+  if(svc.nextDate){
+    return {val:techDaysLeft(svc.nextDate), unit:"дн", warn:30};
+  }
+  return null;
+}
+function techRenderServices(plate){
+  const listEl = document.getElementById("tSvcList");
+  if(!listEl) return;
+  const svcs = (techData[plate] && techData[plate].services) || [];
+  if(!svcs.length){ listEl.innerHTML='<div class="cs-empty-block">— ще немає —</div>'; return; }
+  listEl.innerHTML="";
+  svcs.forEach((svc, idx)=>{
+    const left = techSvcLeft(plate, svc);
+    let statusHtml="";
+    if(left && left.val!==null){
+      const cls = left.val<=0?"bad":(left.val<=left.warn?"warn":"ok");
+      const v = left.unit==="км" ? Math.round(left.val).toLocaleString("uk-UA") : left.val;
+      statusHtml = '<div class="t-status-line '+cls+'" style="margin-top:6px;">'+
+        (left.val<=0?"⚠ Прострочено":"Залишилось: "+v+" "+left.unit)+'</div>';
+    }
+    const meta = [];
+    if(svc.lastKm) meta.push("остання: "+Math.round(svc.lastKm).toLocaleString("uk-UA")+" км");
+    if(svc.lastDate) meta.push(isoToHuman(svc.lastDate));
+    if(svc.intervalKm) meta.push("кожні "+Math.round(svc.intervalKm).toLocaleString("uk-UA")+" км");
+    if(svc.nextDate) meta.push("наступна: "+isoToHuman(svc.nextDate));
+    const el = document.createElement("div");
+    el.className="cs-entry refill";
+    el.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">'+
+        '<div style="flex:1;"><b>'+svc.name+'</b>'+
+          (meta.length?'<div class="cs-entry-date" style="margin-top:2px;">'+meta.join(" • ")+'</div>':'')+
+        '</div>'+
+        '<button class="w-mini-btn tsvc-done" data-i="'+idx+'" style="background:#E3F2E5;color:#1E7A2E;border-color:#1E7A2E;">✓</button>'+
+        '<button class="w-log-del tsvc-del" data-i="'+idx+'">🗑</button>'+
+      '</div>'+statusHtml;
+    listEl.appendChild(el);
+  });
+  listEl.querySelectorAll(".tsvc-done").forEach(b=>b.onclick=()=>techSvcDone(plate, parseInt(b.dataset.i)));
+  listEl.querySelectorAll(".tsvc-del").forEach(b=>b.onclick=()=>techSvcDelete(plate, parseInt(b.dataset.i)));
+}
+async function techSvcSavePersist(plate){
+  const {error} = await sb.from("app_state").upsert({key:"cartech", value:techData});
+  if(error) throw error;
+}
+async function techSvcAdd(plate){
+  const name = document.getElementById("tSvcName").value.trim();
+  if(!name){ alert("Введіть назву обслуговування."); return; }
+  const svc = {
+    name,
+    intervalKm: parseFloat(document.getElementById("tSvcInterval").value)||null,
+    lastKm: parseFloat(document.getElementById("tSvcLastKm").value)||null,
+    lastDate: null,
+    nextDate: document.getElementById("tSvcNextDate").value||null
+  };
+  if(!techData[plate]) techData[plate]={};
+  if(!techData[plate].services) techData[plate].services=[];
+  techData[plate].services.push(svc);
+  try{
+    await techSvcSavePersist(plate);
+    flashBadge("Додано ✓");
+    document.getElementById("tSvcName").value="";
+    document.getElementById("tSvcInterval").value="";
+    document.getElementById("tSvcLastKm").value="";
+    document.getElementById("tSvcNextDate").value="";
+    techRenderServices(plate);
+  }catch(e){ alert("Помилка: "+(e.message||e)); }
+}
+async function techSvcDone(plate, idx){
+  const svc = techData[plate].services[idx];
+  const manual = parseFloat(document.getElementById("tManualKm").value)||0;
+  const km = manual>0 ? manual : techCurrentKm(plate);
+  let msg = "Відмітити «"+svc.name+"» як виконане сьогодні";
+  if(svc.intervalKm){ if(!km){ alert("Спершу вкажіть актуальний пробіг."); return; } msg += " на пробігу "+Math.round(km).toLocaleString("uk-UA")+" км"; }
+  if(!confirm(msg+"?")) return;
+  if(svc.intervalKm && km) svc.lastKm = km;
+  svc.lastDate = isoToday();
+  if(svc.nextDate){
+    // по часу: наступну дату менеджер вкаже вручну — стару прибираємо
+    svc.nextDate = null;
+  }
+  try{
+    await techSvcSavePersist(plate);
+    flashBadge("Виконано ✓");
+    techRenderServices(plate);
+  }catch(e){ alert("Помилка: "+(e.message||e)); }
+}
+async function techSvcDelete(plate, idx){
+  const svc = techData[plate].services[idx];
+  if(!confirm("Видалити «"+svc.name+"»?")) return;
+  techData[plate].services.splice(idx,1);
+  try{
+    await techSvcSavePersist(plate);
+    flashBadge("Видалено ✓");
+    techRenderServices(plate);
+  }catch(e){ alert("Помилка: "+(e.message||e)); }
+}
+
 document.addEventListener("DOMContentLoaded", ()=>{
   const b=document.getElementById("techBackBtn");
   if(b) b.onclick=()=>{
@@ -1815,7 +1996,6 @@ const FIELDS = [
   {key:"fuel",    label:"Бензин у нормі",          type:"yn"},
   {key:"dvr",     label:"Відеореєстратор працює",  type:"yn"},
   {key:"chassis", label:"Ходова частина",          type:"scale"},
-  {key:"overall", label:"Загальний огляд",         type:"scale"},
   {key:"damage",  label:"Пошкодження (нові)",      type:"text", hint:"Опишіть, якщо є"},
   {key:"damageCost", label:"Вартість пошкодження", type:"money", curKey:"damageCur"},
   {key:"photos",  label:"Фото пошкоджень",         type:"photo"},
@@ -2007,6 +2187,18 @@ function buildFields(){
         if(r[f.key]===i)b.classList.add("sel");
         b.onclick=()=>{ r[f.key]=i; saveData(); buildFields(); flashSaved(); };
         box.appendChild(b);} div.appendChild(box);
+      // ходова нижче 3 → опис, що саме треба зробити
+      if(f.key==="chassis" && r.chassis!=null && r.chassis<3){
+        const lab=document.createElement("div"); lab.className="refill-lab";
+        lab.style.marginTop="12px"; lab.textContent="Що треба зробити (ходова):";
+        div.appendChild(lab);
+        const ta=document.createElement("textarea");
+        ta.placeholder="Опишіть роботи: напр. замінити стійки, сайлентблоки…";
+        ta.value=r.chassisFix||"";
+        ta.oninput=()=>{ r.chassisFix=ta.value; };
+        ta.onblur=()=>{ saveData(); flashSaved(); };
+        div.appendChild(ta);
+      }
     } else if(f.type==="yn"){
       const box=document.createElement("div"); box.className="choice";
       const yes=document.createElement("button"); yes.className="yes"; yes.textContent="Так ✓";
@@ -2191,6 +2383,9 @@ document.getElementById("addPlateBtn").onclick=()=>{
   if(!v) return;
   if(plates.includes(v)){ alert("Такий номер уже є у списку."); return; }
   plates.push(v); savePlates(); inp.value=""; renderManage(); renderList();
+  // одразу відкрити форму даних авто (VIN, страховка, ТО)
+  techOpenAfterLoad = v;
+  switchTab('tech');
 };
 
 // ---------- звіт ----------
@@ -2215,7 +2410,6 @@ const REPORT_COLS = [
       if(c.damage && tag) return c.damage+" "+tag;
       return c.damage || tag;
     }, align:"left"},
-  {h:"Огляд 1-5",     w:60,  get:(p,c)=>sc(c.overall)},
   {h:"Відеореєстр.",  w:74,  get:(p,c)=>ynText(c.dvr)},
   {h:"Ходова частина",w:92,  get:(p,c)=>sc(c.chassis)},
   {h:"Зауваження / штрафи", w:150, get:(p,c)=>c.note||"", align:"left"},
@@ -2373,10 +2567,16 @@ function drawSummaryCanvas(scale){
     const cost=num(c.damageCost), fine=num(c.fineSum);
     const hasDamage=(c.damage&&c.damage.trim())||cost>0||np>0;
     const hasFine=(c.note&&c.note.trim())||fine>0;
-    if(hasDamage||hasFine){
+    const hasChassis=(c.chassis!=null && c.chassis<3);
+    if(hasDamage||hasFine||hasChassis){
+      let dmgTxt=(c.damage&&c.damage.trim())?c.damage.trim():(np?"пошкодження":"");
+      if(hasChassis){
+        const fix="Ходова ("+c.chassis+"): "+((c.chassisFix&&c.chassisFix.trim())||"потрібні роботи");
+        dmgTxt = dmgTxt? dmgTxt+" | "+fix : fix;
+      }
       rows.push({
         plate:p,
-        damage:(c.damage&&c.damage.trim())?c.damage.trim():(np?"пошкодження":""),
+        damage:dmgTxt,
         photos:np, cost:cost, dcur:c.damageCur||"грн",
         note:(c.note&&c.note.trim())?c.note.trim():"", fine:fine, fcur:c.fineCur||"грн"
       });
@@ -2633,7 +2833,7 @@ function buildReportView(){
 
   // --- видимий підсумок (на екрані, до відправки) ---
   const num=v=>moneyNum(v);
-  const dmgList=[], fineList=[];
+  const dmgList=[], fineList=[], chassisList=[];
   plates.forEach(p=>{
     const c=rec(p); const photos=(c.photos||[]).length;
     const cost=num(c.damageCost), fine=num(c.fineSum);
@@ -2641,6 +2841,7 @@ function buildReportView(){
     const hasFine=(c.note&&c.note.trim())||fine>0;
     if(hasDamage){ dmgList.push({p, txt:(c.damage&&c.damage.trim())?c.damage.trim():"пошкодження", cost, cur:c.damageCur||"грн", photos}); }
     if(hasFine){ fineList.push({p, txt:(c.note&&c.note.trim())?c.note.trim():"штраф", fine, cur:c.fineCur||"грн"}); }
+    if(c.chassis!=null && c.chassis<3){ chassisList.push({p, grade:c.chassis, txt:(c.chassisFix&&c.chassisFix.trim())||"опис не вказано"}); }
   });
   const T=computeTotals();
   const sum=document.createElement("div");
@@ -2659,6 +2860,10 @@ function buildReportView(){
   if(fineList.length){
     html+="<div style='margin-top:12px;font-weight:700;font-size:14px;'>Зауваження / штрафи:</div>";
     fineList.forEach(f=>{ html+="<div style='font-size:14px;margin-top:4px;'>• "+f.p+": "+f.txt+(f.fine?" — "+f.fine+" "+f.cur:"")+"</div>"; });
+  }
+  if(chassisList.length){
+    html+="<div style='margin-top:12px;font-weight:700;font-size:14px;color:#B33;'>Ходова — потрібні роботи:</div>";
+    chassisList.forEach(ch=>{ html+="<div style='font-size:14px;margin-top:4px;'>• "+ch.p+" (оцінка "+ch.grade+"): "+ch.txt+"</div>"; });
   }
   if(!dmgList.length && !fineList.length){
     html+="<div style='margin-top:10px;font-size:14px;color:#7A6F50;'>Пошкоджень і штрафів немає</div>";
