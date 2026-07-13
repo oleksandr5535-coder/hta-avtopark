@@ -408,6 +408,7 @@
   <button id="tabWasher" onclick="switchTab('washer')">Омивач</button>
   <button id="tabCarStat" onclick="switchTab('carstat')">Історія авто</button>
   <button id="tabTech" onclick="switchTab('tech')">Тех. стан</button>
+  <button id="tabAlertCfg" onclick="switchTab('alertcfg')">Терміни</button>
 </div>
 
 <!-- ВКЛАДКА: ОГЛЯД -->
@@ -568,6 +569,32 @@
   </div>
 </div>
 
+<!-- ВКЛАДКА: ТЕРМІНИ (налаштування порогів попереджень) -->
+<div class="tabpane" id="paneAlertCfg">
+  <div class="wrap">
+    <div class="section-title">Налаштування термінів</div>
+    <div class="t-form-block">
+      <div class="t-form-title">Коли попереджати</div>
+      <label class="t-lab">Страховка — за скільки днів:</label>
+      <input type="number" id="cfgInsDays" min="1" placeholder="30">
+      <label class="t-lab">Техогляд — за скільки днів:</label>
+      <input type="number" id="cfgToDays" min="1" placeholder="30">
+      <label class="t-lab">Заміна масла — за скільки км:</label>
+      <input type="number" id="cfgOilKm" min="1" placeholder="1000">
+      <label class="t-lab">Додаткове обслуговування — за скільки км:</label>
+      <input type="number" id="cfgSvcKm" min="1" placeholder="1000">
+      <label class="t-lab">Додаткове обслуговування — за скільки днів:</label>
+      <input type="number" id="cfgSvcDays" min="1" placeholder="30">
+      <label class="t-lab">Омивач — мінімальний залишок (л):</label>
+      <input type="number" id="cfgWasherL" min="0" placeholder="10">
+      <button class="t-save" id="cfgSaveBtn" style="margin-top:14px;">Зберегти ✓</button>
+    </div>
+    <div class="cs-empty" style="text-align:left;font-size:13px;padding:4px 2px;">
+      Ці пороги впливають на кольорові позначки у «Тех. стан», банер попереджень на головному екрані та попередження про залишок омивача. Налаштування спільні для всіх пристроїв.
+    </div>
+  </div>
+</div>
+
 <!-- нижні панелі дій -->
 <div class="actionbar" id="abInspectOne" style="display:none;">
   <button class="btn btn-ghost" id="saveBtn">Зберегти</button>
@@ -691,7 +718,8 @@ async function onLoggedIn(){
     if(typeof renderWeek==="function") renderWeek();
     if(typeof renderList==="function") renderList();
     if(typeof renderManage==="function") renderManage();
-    // перевірка термінів (страховка/техогляд/масло) — банер угорі
+    // пороги попереджень + перевірка термінів — банер угорі
+    await sbLoadAlertCfg();
     notifCheck();
   }catch(e){
     console.error(e);
@@ -1124,8 +1152,7 @@ function washerParseLiters(str){
   return m ? parseFloat(m[1]) : 0;
 }
 function washerThreshold(){
-  try{ return parseFloat(localStorage.getItem(WASHER_THRESHOLD_KEY)||"10")||10; }
-  catch(e){ return 10; }
+  return alertCfg.washerL || 10;
 }
 
 async function washerLoad(){
@@ -1258,11 +1285,14 @@ async function washerDeletePurchase(id){
   }catch(e){ alert("Помилка: "+(e.message||e)); }
 }
 
-function washerSaveThreshold(){
+async function washerSaveThreshold(){
   const v = parseFloat(document.getElementById("wThreshold").value);
   if(!v || v<0){ alert("Введіть коректне число."); return; }
-  try{ localStorage.setItem(WASHER_THRESHOLD_KEY, String(v)); }catch(e){}
-  flashBadge("Поріг збережено ✓");
+  alertCfg.washerL = v;
+  try{
+    if(sb){ await sb.from("app_state").upsert({key:"alert_cfg", value:alertCfg}); }
+    flashBadge("Поріг збережено ✓");
+  }catch(e){ console.warn(e); }
   washerLoad();
 }
 
@@ -1608,9 +1638,9 @@ function techRenderList(){
     card.innerHTML =
       '<div class="t-plate">'+p+(info?' <span style="font-size:13px;font-weight:600;color:#7A6F50;">'+info.model+(info.year?" • "+info.year:"")+'</span>':'')+'</div>'+
       '<div class="t-badges">'+
-        techBadge("Масло", oilLeft, "км", 1000)+
-        techBadge("Страховка", insDays, "дн", 30)+
-        techBadge("Техогляд", toDays, "дн", 30)+
+        techBadge("Масло", oilLeft, "км", alertCfg.oilKm)+
+        techBadge("Страховка", insDays, "дн", alertCfg.insDays)+
+        techBadge("Техогляд", toDays, "дн", alertCfg.toDays)+
         ((t.services||[]).map(svc=>{
           const l=techSvcLeft(p,svc);
           return l&&l.val!==null?techBadge(svc.name, l.val, l.unit, l.warn):"";
@@ -1850,18 +1880,18 @@ function techUpdateStatuses(plate){
   const oilEl = document.getElementById("tOilStatus");
   if(oilLeft===null){ oilEl.innerHTML=""; }
   else{
-    const cls = oilLeft<=0?"bad":(oilLeft<=1000?"warn":"ok");
+    const cls = oilLeft<=0?"bad":(oilLeft<=alertCfg.oilKm?"warn":"ok");
     oilEl.innerHTML='<div class="t-status-line '+cls+'">'+
       (oilLeft<=0?"⚠ Заміна прострочена на "+Math.abs(Math.round(oilLeft)).toLocaleString("uk-UA")+" км"
        :"До заміни: "+Math.round(oilLeft).toLocaleString("uk-UA")+" км")+'</div>';
   }
   const insDays = techDaysLeft(f.ins.end);
   const insEl = document.getElementById("tInsStatus");
-  insEl.innerHTML = insDays===null?"":'<div class="t-status-line '+(insDays<=0?"bad":(insDays<=30?"warn":"ok"))+'">'+
+  insEl.innerHTML = insDays===null?"":'<div class="t-status-line '+(insDays<=0?"bad":(insDays<=alertCfg.insDays?"warn":"ok"))+'">'+
     (insDays<=0?"⚠ Страховка прострочена":"До кінця страховки: "+insDays+" дн")+'</div>';
   const toDays = techDaysLeft(f.to.end);
   const toEl = document.getElementById("tToStatus");
-  toEl.innerHTML = toDays===null?"":'<div class="t-status-line '+(toDays<=0?"bad":(toDays<=30?"warn":"ok"))+'">'+
+  toEl.innerHTML = toDays===null?"":'<div class="t-status-line '+(toDays<=0?"bad":(toDays<=alertCfg.toDays?"warn":"ok"))+'">'+
     (toDays<=0?"⚠ Техогляд прострочений":"До кінця техогляду: "+toDays+" дн")+'</div>';
 }
 
@@ -1898,10 +1928,10 @@ function techSvcLeftAll(plate, svc){
   const out=[];
   if(svc.intervalKm && svc.lastKm){
     const cur = techCurrentKm(plate);
-    if(cur) out.push({val:(parseFloat(svc.lastKm)+parseFloat(svc.intervalKm))-cur, unit:"км", warn:1000});
+    if(cur) out.push({val:(parseFloat(svc.lastKm)+parseFloat(svc.intervalKm))-cur, unit:"км", warn:alertCfg.svcKm});
   }
   const nd = techSvcNextDate(svc);
-  if(nd) out.push({val:techDaysLeft(nd), unit:"дн", warn:30, next:nd});
+  if(nd) out.push({val:techDaysLeft(nd), unit:"дн", warn:alertCfg.svcDays, next:nd});
   return out;
 }
 function techSvcLeft(plate, svc){
@@ -2087,6 +2117,46 @@ document.addEventListener("DOMContentLoaded", ()=>{
   };
 });
 
+// ---- Пороги попереджень (налаштовуються на вкладці Терміни) ----
+let alertCfg = {insDays:30, toDays:30, oilKm:1000, svcKm:1000, svcDays:30, washerL:10};
+async function sbLoadAlertCfg(){
+  if(!sb) return;
+  try{
+    const {data:row} = await sb.from("app_state").select("value").eq("key","alert_cfg").maybeSingle();
+    if(row && row.value) Object.assign(alertCfg, row.value);
+  }catch(e){ console.warn("alert cfg:", e); }
+}
+function cfgRender(){
+  document.getElementById("cfgInsDays").value = alertCfg.insDays;
+  document.getElementById("cfgToDays").value = alertCfg.toDays;
+  document.getElementById("cfgOilKm").value = alertCfg.oilKm;
+  document.getElementById("cfgSvcKm").value = alertCfg.svcKm;
+  document.getElementById("cfgSvcDays").value = alertCfg.svcDays;
+  document.getElementById("cfgWasherL").value = alertCfg.washerL;
+}
+async function cfgSave(){
+  const v=(id,def)=>{ const n=parseFloat(document.getElementById(id).value); return (n&&n>0)?n:def; };
+  alertCfg = {
+    insDays: v("cfgInsDays",30), toDays: v("cfgToDays",30),
+    oilKm: v("cfgOilKm",1000), svcKm: v("cfgSvcKm",1000),
+    svcDays: v("cfgSvcDays",30), washerL: v("cfgWasherL",10)
+  };
+  if(!sb){ alert("Немає з'єднання з базою."); return; }
+  const btn=document.getElementById("cfgSaveBtn");
+  btn.disabled=true; const old=btn.textContent; btn.textContent="Зберігаю…";
+  try{
+    const {error} = await sb.from("app_state").upsert({key:"alert_cfg", value:alertCfg});
+    if(error) throw error;
+    flashBadge("Налаштування збережено ✓");
+    notifCheck();
+  }catch(e){ alert("Помилка: "+(e.message||e)); }
+  finally{ btn.disabled=false; btn.textContent=old; }
+}
+document.addEventListener("DOMContentLoaded", ()=>{
+  const b=document.getElementById("cfgSaveBtn");
+  if(b) b.onclick=cfgSave;
+});
+
 // ---- Попередження про терміни (страховка/техогляд/масло/сервіси) ----
 async function notifCheck(){
   if(!sb) return;
@@ -2102,11 +2172,11 @@ async function notifCheck(){
     plates.forEach(p=>{
       const t=techData[p]; if(!t) return;
       const oilLeft=techOilLeft(p);
-      if(oilLeft!==null && oilLeft<=1000) warn.push(p+" — масло: "+(oilLeft<=0?"прострочено":Math.round(oilLeft).toLocaleString("uk-UA")+" км"));
+      if(oilLeft!==null && oilLeft<=alertCfg.oilKm) warn.push(p+" — масло: "+(oilLeft<=0?"прострочено":Math.round(oilLeft).toLocaleString("uk-UA")+" км"));
       const insD=techDaysLeft(t.ins&&t.ins.end);
-      if(insD!==null && insD<=30) warn.push(p+" — страховка: "+(insD<=0?"прострочена":insD+" дн"));
+      if(insD!==null && insD<=alertCfg.insDays) warn.push(p+" — страховка: "+(insD<=0?"прострочена":insD+" дн"));
       const toD=techDaysLeft(t.to&&t.to.end);
-      if(toD!==null && toD<=30) warn.push(p+" — техогляд: "+(toD<=0?"прострочений":toD+" дн"));
+      if(toD!==null && toD<=alertCfg.toDays) warn.push(p+" — техогляд: "+(toD<=0?"прострочений":toD+" дн"));
       (t.services||[]).forEach(svc=>{
         const l=techSvcLeft(p,svc);
         if(l&&l.val!==null&&l.val<=l.warn) warn.push(p+" — "+svc.name+": "+(l.val<=0?"прострочено":(l.unit==="км"?Math.round(l.val).toLocaleString("uk-UA")+" км":l.val+" дн")));
@@ -2259,6 +2329,7 @@ function switchTab(name){
   document.getElementById("paneWasher").classList.toggle("active",name==="washer");
   document.getElementById("paneCarStat").classList.toggle("active",name==="carstat");
   document.getElementById("paneTech").classList.toggle("active",name==="tech");
+  document.getElementById("paneAlertCfg").classList.toggle("active",name==="alertcfg");
   document.getElementById("tabInspect").classList.toggle("sel",name==="inspect");
   document.getElementById("tabCars").classList.toggle("sel",name==="cars");
   document.getElementById("tabReport").classList.toggle("sel",name==="report");
@@ -2266,6 +2337,7 @@ function switchTab(name){
   document.getElementById("tabWasher").classList.toggle("sel",name==="washer");
   document.getElementById("tabCarStat").classList.toggle("sel",name==="carstat");
   document.getElementById("tabTech").classList.toggle("sel",name==="tech");
+  document.getElementById("tabAlertCfg").classList.toggle("sel",name==="alertcfg");
   // нижні панелі
   hideAllBars();
   if(name==="inspect"){
@@ -2276,6 +2348,7 @@ function switchTab(name){
   else if(name==="washer"){ washerLoad(); }
   else if(name==="carstat"){ carStatInit(); }
   else if(name==="tech"){ techLoad(); }
+  else if(name==="alertcfg"){ cfgRender(); }
   window.scrollTo(0,0);
 }
 function hideAllBars(){ ["abInspectOne","abInspectList","abReport"].forEach(id=>document.getElementById(id).style.display="none"); }
