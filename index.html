@@ -1644,6 +1644,12 @@ function techOpen(plate){
       '</div>'+
     '</div>'+
     '<div class="t-form-block">'+
+      '<div class="t-form-title">Документи (страховка тощо)</div>'+
+      '<div id="tDocList"></div>'+
+      '<input type="file" id="tDocFile" accept="application/pdf,image/*" style="display:none;">'+
+      '<button class="t-save" id="tDocUploadBtn" style="margin-top:10px;background:#fff;border:2px solid var(--yellow-dark);">⬆ Завантажити файл</button>'+
+    '</div>'+
+    '<div class="t-form-block">'+
       '<div class="t-form-title">Пробіг</div>'+
       '<div class="t-mileage-note">Актуальний пробіг: <b>'+(curKm?Math.round(curKm).toLocaleString("uk-UA")+" км":"невідомий")+'</b></div>'+
       '<label class="t-lab">Вказати пробіг вручну (км):</label>'+
@@ -1764,6 +1770,14 @@ function techOpen(plate){
     }catch(e){ alert("Помилка: "+(e.message||e)); }
   };
   document.getElementById("tSaveBtn").onclick=()=>techSave(plate);
+  // документи (страховка тощо)
+  techDocsRender(plate);
+  const docBtn=document.getElementById("tDocUploadBtn");
+  const docFile=document.getElementById("tDocFile");
+  if(docBtn && docFile){
+    docBtn.onclick=()=>docFile.click();
+    docFile.onchange=()=>{ if(docFile.files && docFile.files[0]) techDocUpload(plate, docFile.files[0]); };
+  }
   // додаткове обслуговування
   techRenderServices(plate);
   document.getElementById("tSvcAdd").onclick = ()=>techSvcAdd(plate);
@@ -1787,6 +1801,7 @@ function techReadForm(){
       color: document.getElementById("tColor").value.trim()||null
     },
     services: prev.services || [],
+    docs: prev.docs || [],
     manualKm: parseFloat(document.getElementById("tManualKm").value)||null,
     oil:{
       interval: interval||null,
@@ -1951,6 +1966,80 @@ async function techSvcDelete(plate, idx){
     await techSvcSavePersist(plate);
     flashBadge("Видалено ✓");
     techRenderServices(plate);
+  }catch(e){ alert("Помилка: "+(e.message||e)); }
+}
+
+// ---- Документи авто (страховка тощо) ----
+function techDocsRender(plate){
+  const el = document.getElementById("tDocList");
+  if(!el) return;
+  const docs = (techData[plate] && techData[plate].docs) || [];
+  if(!docs.length){ el.innerHTML='<div class="cs-empty-block">— файлів ще немає —</div>'; return; }
+  el.innerHTML="";
+  docs.forEach((d, idx)=>{
+    const row=document.createElement("div");
+    row.className="cs-entry";
+    row.style.borderLeftColor="var(--yellow-dark)";
+    row.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">'+
+        '<div style="flex:1;min-width:0;"><b style="word-break:break-all;">📄 '+d.name+'</b>'+
+          (d.date?'<div class="cs-entry-date" style="margin-top:2px;">'+isoToHuman(d.date)+'</div>':'')+
+        '</div>'+
+        '<button class="w-mini-btn tdoc-share" data-i="'+idx+'" style="background:#E3F2E5;color:#1E7A2E;border-color:#1E7A2E;">Поділитися</button>'+
+        '<button class="w-log-del tdoc-del" data-i="'+idx+'">🗑</button>'+
+      '</div>';
+    // клік по назві — відкрити
+    row.querySelector("b").style.cursor="pointer";
+    row.querySelector("b").onclick=()=>window.open(d.url,"_blank");
+    el.appendChild(row);
+  });
+  el.querySelectorAll(".tdoc-share").forEach(b=>b.onclick=()=>techDocShare(plate, parseInt(b.dataset.i)));
+  el.querySelectorAll(".tdoc-del").forEach(b=>b.onclick=()=>techDocDelete(plate, parseInt(b.dataset.i)));
+}
+async function techDocUpload(plate, file){
+  if(!sb){ alert("Немає з'єднання з базою."); return; }
+  if(file.size > 15*1024*1024){ alert("Файл завеликий (більше 15 МБ)."); return; }
+  const btn=document.getElementById("tDocUploadBtn");
+  btn.disabled=true; const old=btn.textContent; btn.textContent="Завантажую…";
+  try{
+    const safe = file.name.replace(/[^A-Za-z0-9А-Яа-яЇїІіЄєҐґ._-]+/g,"_");
+    const path = "docs/"+normPlate(plate)+"/"+Date.now()+"_"+safe;
+    const {error} = await sb.storage.from("photos").upload(path, file, {contentType:file.type||"application/octet-stream", upsert:false});
+    if(error) throw error;
+    const {data:sig, error:sigErr} = await sb.storage.from("photos").createSignedUrl(path, 60*60*24*365*10);
+    if(sigErr) throw sigErr;
+    if(!techData[plate]) techData[plate]={};
+    if(!techData[plate].docs) techData[plate].docs=[];
+    techData[plate].docs.push({name:file.name, path, url:sig.signedUrl, date:isoToday()});
+    await techSvcSavePersist(plate);
+    flashBadge("Файл збережено ✓");
+    techDocsRender(plate);
+  }catch(e){ alert("Не вдалося завантажити: "+(e.message||e)); }
+  finally{ btn.disabled=false; btn.textContent=old; document.getElementById("tDocFile").value=""; }
+}
+async function techDocShare(plate, idx){
+  const d = techData[plate].docs[idx];
+  try{
+    const resp = await fetch(d.url);
+    const blob = await resp.blob();
+    const file = new File([blob], d.name, {type: blob.type || "application/pdf"});
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      await navigator.share({files:[file], title:d.name});
+      return;
+    }
+  }catch(e){ if(e && e.name==="AbortError") return; console.warn("share:", e); }
+  // запасний варіант — відкрити у новій вкладці (звідти можна зберегти/переслати)
+  window.open(d.url, "_blank");
+}
+async function techDocDelete(plate, idx){
+  const d = techData[plate].docs[idx];
+  if(!confirm("Видалити файл «"+d.name+"»?")) return;
+  try{
+    if(d.path){ try{ await sb.storage.from("photos").remove([d.path]); }catch(e){ console.warn(e); } }
+    techData[plate].docs.splice(idx,1);
+    await techSvcSavePersist(plate);
+    flashBadge("Видалено ✓");
+    techDocsRender(plate);
   }catch(e){ alert("Помилка: "+(e.message||e)); }
 }
 
