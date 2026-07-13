@@ -414,6 +414,7 @@
 <div class="tabpane active" id="paneInspect">
   <!-- список авто -->
   <div class="wrap screen active" id="listScreen">
+    <div id="notifBanner" class="w-alert" style="display:none;text-align:left;cursor:pointer;margin-bottom:12px;"></div>
     <div class="progress">
       <span>Оглянуто</span>
       <span><b id="doneCount">0</b> / <span id="totalCount">0</span></span>
@@ -690,6 +691,8 @@ async function onLoggedIn(){
     if(typeof renderWeek==="function") renderWeek();
     if(typeof renderList==="function") renderList();
     if(typeof renderManage==="function") renderManage();
+    // перевірка термінів (страховка/техогляд/масло) — банер угорі
+    notifCheck();
   }catch(e){
     console.error(e);
     setBadge("Офлайн — локально", "err");
@@ -2083,6 +2086,42 @@ document.addEventListener("DOMContentLoaded", ()=>{
     window.scrollTo(0,0);
   };
 });
+
+// ---- Попередження про терміни (страховка/техогляд/масло/сервіси) ----
+async function notifCheck(){
+  if(!sb) return;
+  try{
+    const [stRes, insRes] = await Promise.all([
+      sb.from("app_state").select("value").eq("key","cartech").maybeSingle(),
+      sb.from("inspections").select("signed_at, cars").eq("status","signed").order("signed_at",{ascending:false}).limit(30)
+    ]);
+    if(stRes.error || insRes.error) return;
+    techData = (stRes.data && stRes.data.value) || {};
+    techInspections = insRes.data || [];
+    const warn=[];
+    plates.forEach(p=>{
+      const t=techData[p]; if(!t) return;
+      const oilLeft=techOilLeft(p);
+      if(oilLeft!==null && oilLeft<=1000) warn.push(p+" — масло: "+(oilLeft<=0?"прострочено":Math.round(oilLeft).toLocaleString("uk-UA")+" км"));
+      const insD=techDaysLeft(t.ins&&t.ins.end);
+      if(insD!==null && insD<=30) warn.push(p+" — страховка: "+(insD<=0?"прострочена":insD+" дн"));
+      const toD=techDaysLeft(t.to&&t.to.end);
+      if(toD!==null && toD<=30) warn.push(p+" — техогляд: "+(toD<=0?"прострочений":toD+" дн"));
+      (t.services||[]).forEach(svc=>{
+        const l=techSvcLeft(p,svc);
+        if(l&&l.val!==null&&l.val<=l.warn) warn.push(p+" — "+svc.name+": "+(l.val<=0?"прострочено":(l.unit==="км"?Math.round(l.val).toLocaleString("uk-UA")+" км":l.val+" дн")));
+      });
+    });
+    const el=document.getElementById("notifBanner");
+    if(!el) return;
+    if(!warn.length){ el.style.display="none"; return; }
+    el.style.display="";
+    el.innerHTML="<b>⚠ Потребують уваги ("+warn.length+"):</b><br>"+
+      warn.slice(0,8).map(w=>"• "+w).join("<br>")+
+      (warn.length>8?"<br>… і ще "+(warn.length-8)+" — тапніть, щоб відкрити":"<br><span style='font-weight:600;font-size:12px;'>Тапніть, щоб відкрити Тех. стан</span>");
+    el.onclick=()=>switchTab('tech');
+  }catch(e){ console.warn("notif:", e); }
+}
 
 // ---- Ініт: перевіряємо сесію ----
 (async function initAuth(){
