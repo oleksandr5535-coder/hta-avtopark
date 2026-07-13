@@ -1676,17 +1676,24 @@ function techOpen(plate){
       :'')+
     '</div>'+
     '<div class="t-form-block">'+
-      '<div class="t-form-title">Додаткове обслуговування</div>'+
+      '<div class="t-form-title" style="display:flex;justify-content:space-between;align-items:center;">Додаткове обслуговування '+
+        '<button id="tSvcToggle" class="w-mini-btn" style="font-size:20px;line-height:1;padding:2px 14px;">+</button></div>'+
       '<div id="tSvcList"></div>'+
-      '<label class="t-lab" style="margin-top:14px;">Додати нове:</label>'+
-      '<input type="text" id="tSvcName" placeholder="Назва (напр. Заміна антифризу)">'+
-      '<label class="t-lab">Інтервал (км) — якщо по пробігу:</label>'+
-      '<input type="number" id="tSvcInterval" min="0" placeholder="напр. 40000">'+
-      '<label class="t-lab">Пробіг останнього виконання (км):</label>'+
-      '<input type="number" id="tSvcLastKm" min="0" placeholder="напр. 120000">'+
-      '<label class="t-lab">Або наступна дата — якщо по часу:</label>'+
-      '<input type="date" id="tSvcNextDate">'+
-      '<button class="t-save" id="tSvcAdd" style="margin-top:12px;background:#fff;border:2px solid var(--yellow-dark);">+ Додати обслуговування</button>'+
+      '<div id="tSvcForm" style="display:none;margin-top:12px;border-top:1px dashed var(--line);padding-top:8px;">'+
+        '<label class="t-lab">Назва:</label>'+
+        '<input type="text" id="tSvcName" placeholder="напр. Заміна антифризу">'+
+        '<label class="t-lab">По пробігу — інтервал (км):</label>'+
+        '<input type="number" id="tSvcInterval" min="0" placeholder="напр. 40000">'+
+        '<label class="t-lab">Пробіг останнього виконання (км):</label>'+
+        '<input type="number" id="tSvcLastKm" min="0" placeholder="напр. 120000">'+
+        '<label class="t-lab">По часу — термін (місяців):</label>'+
+        '<input type="number" id="tSvcMonths" min="0" placeholder="напр. 12">'+
+        '<label class="t-lab">Дата останнього виконання:</label>'+
+        '<input type="date" id="tSvcLastDate">'+
+        '<label class="t-lab">Або конкретна наступна дата:</label>'+
+        '<input type="date" id="tSvcNextDate">'+
+        '<button class="t-save" id="tSvcAdd" style="margin-top:12px;">Зберегти обслуговування ✓</button>'+
+      '</div>'+
     '</div>'+
     '<div class="t-form-block">'+
       '<div class="t-form-title">Страховка</div>'+
@@ -1781,6 +1788,13 @@ function techOpen(plate){
   // додаткове обслуговування
   techRenderServices(plate);
   document.getElementById("tSvcAdd").onclick = ()=>techSvcAdd(plate);
+  const svcToggle=document.getElementById("tSvcToggle");
+  svcToggle.onclick=()=>{
+    const f=document.getElementById("tSvcForm");
+    const open = f.style.display==="none";
+    f.style.display = open ? "" : "none";
+    svcToggle.textContent = open ? "×" : "+";
+  };
   techUpdateStatuses(plate);
   window.scrollTo(0,0);
 }
@@ -1867,15 +1881,32 @@ async function techSave(plate){
 }
 
 // ---- Додаткове обслуговування (власні види ТО) ----
-function techSvcLeft(plate, svc){
-  if(svc.intervalKm && svc.lastKm){
-    const cur = techCurrentKm(plate);
-    if(cur) return {val:(parseFloat(svc.lastKm)+parseFloat(svc.intervalKm))-cur, unit:"км", warn:1000};
-  }
-  if(svc.nextDate){
-    return {val:techDaysLeft(svc.nextDate), unit:"дн", warn:30};
+function techSvcNextDate(svc){
+  // конкретна дата має пріоритет; інакше рахуємо від останнього виконання + термін у місяцях
+  if(svc.nextDate) return svc.nextDate;
+  if(svc.intervalMonths && svc.lastDate){
+    const d=new Date(svc.lastDate+"T00:00:00");
+    d.setMonth(d.getMonth()+parseInt(svc.intervalMonths));
+    return d.toISOString().slice(0,10);
   }
   return null;
+}
+function techSvcLeftAll(plate, svc){
+  const out=[];
+  if(svc.intervalKm && svc.lastKm){
+    const cur = techCurrentKm(plate);
+    if(cur) out.push({val:(parseFloat(svc.lastKm)+parseFloat(svc.intervalKm))-cur, unit:"км", warn:1000});
+  }
+  const nd = techSvcNextDate(svc);
+  if(nd) out.push({val:techDaysLeft(nd), unit:"дн", warn:30, next:nd});
+  return out;
+}
+function techSvcLeft(plate, svc){
+  const all = techSvcLeftAll(plate, svc);
+  if(!all.length) return null;
+  // головний = прострочений, або з найменшим запасом відносно порога
+  all.sort((a,b)=> (a.val/a.warn) - (b.val/b.warn));
+  return all[0];
 }
 function techRenderServices(plate){
   const listEl = document.getElementById("tSvcList");
@@ -1884,19 +1915,22 @@ function techRenderServices(plate){
   if(!svcs.length){ listEl.innerHTML='<div class="cs-empty-block">— ще немає —</div>'; return; }
   listEl.innerHTML="";
   svcs.forEach((svc, idx)=>{
-    const left = techSvcLeft(plate, svc);
+    const allLeft = techSvcLeftAll(plate, svc);
     let statusHtml="";
-    if(left && left.val!==null){
+    allLeft.forEach(left=>{
+      if(left.val===null) return;
       const cls = left.val<=0?"bad":(left.val<=left.warn?"warn":"ok");
       const v = left.unit==="км" ? Math.round(left.val).toLocaleString("uk-UA") : left.val;
-      statusHtml = '<div class="t-status-line '+cls+'" style="margin-top:6px;">'+
-        (left.val<=0?"⚠ Прострочено":"Залишилось: "+v+" "+left.unit)+'</div>';
-    }
+      statusHtml += '<div class="t-status-line '+cls+'" style="margin-top:6px;">'+
+        (left.val<=0?"⚠ Прострочено ("+left.unit+")":"Залишилось: "+v+" "+left.unit)+'</div>';
+    });
     const meta = [];
     if(svc.lastKm) meta.push("остання: "+Math.round(svc.lastKm).toLocaleString("uk-UA")+" км");
     if(svc.lastDate) meta.push(isoToHuman(svc.lastDate));
     if(svc.intervalKm) meta.push("кожні "+Math.round(svc.intervalKm).toLocaleString("uk-UA")+" км");
-    if(svc.nextDate) meta.push("наступна: "+isoToHuman(svc.nextDate));
+    if(svc.intervalMonths) meta.push("кожні "+svc.intervalMonths+" міс");
+    const _nd = techSvcNextDate(svc);
+    if(_nd) meta.push("наступна: "+isoToHuman(_nd));
     const el = document.createElement("div");
     el.className="cs-entry refill";
     el.innerHTML =
@@ -1923,7 +1957,8 @@ async function techSvcAdd(plate){
     name,
     intervalKm: parseFloat(document.getElementById("tSvcInterval").value)||null,
     lastKm: parseFloat(document.getElementById("tSvcLastKm").value)||null,
-    lastDate: null,
+    intervalMonths: parseInt(document.getElementById("tSvcMonths").value)||null,
+    lastDate: document.getElementById("tSvcLastDate").value||null,
     nextDate: document.getElementById("tSvcNextDate").value||null
   };
   if(!techData[plate]) techData[plate]={};
@@ -1932,11 +1967,10 @@ async function techSvcAdd(plate){
   try{
     await techSvcSavePersist(plate);
     flashBadge("Додано ✓");
-    document.getElementById("tSvcName").value="";
-    document.getElementById("tSvcInterval").value="";
-    document.getElementById("tSvcLastKm").value="";
-    document.getElementById("tSvcNextDate").value="";
+    ["tSvcName","tSvcInterval","tSvcLastKm","tSvcMonths","tSvcLastDate","tSvcNextDate"].forEach(id=>document.getElementById(id).value="");
     techRenderServices(plate);
+    // форма лишається відкритою — можна одразу додати наступне
+    document.getElementById("tSvcName").focus();
   }catch(e){ alert("Помилка: "+(e.message||e)); }
 }
 async function techSvcDone(plate, idx){
@@ -1948,10 +1982,8 @@ async function techSvcDone(plate, idx){
   if(!confirm(msg+"?")) return;
   if(svc.intervalKm && km) svc.lastKm = km;
   svc.lastDate = isoToday();
-  if(svc.nextDate){
-    // по часу: наступну дату менеджер вкаже вручну — стару прибираємо
-    svc.nextDate = null;
-  }
+  // конкретну наступну дату скидаємо: якщо заданий термін (міс), нова дата порахується сама
+  svc.nextDate = null;
   try{
     await techSvcSavePersist(plate);
     flashBadge("Виконано ✓");
