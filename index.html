@@ -319,6 +319,39 @@
   .cs-entry-body{font-size:14px;color:var(--ink);}
   .cs-entry-body b{font-weight:700;}
   .cs-empty-block{text-align:center;color:var(--muted);padding:10px;font-size:13px;font-style:italic;}
+  /* --- Тех. стан --- */
+  .t-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;
+    margin-bottom:10px;cursor:pointer;}
+  .t-card:active{transform:scale(.99);}
+  .t-plate{font-weight:800;font-size:17px;color:var(--ink);letter-spacing:1px;}
+  .t-badges{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;}
+  .t-badge{font-size:12px;font-weight:700;padding:5px 9px;border-radius:8px;
+    background:#F0EAD8;color:#5A4E2A;}
+  .t-badge.ok{background:#E3F2E5;color:var(--green);}
+  .t-badge.warn{background:#FDF3D6;color:#9A7B00;}
+  .t-badge.bad{background:#FBE3E3;color:var(--red);}
+  .t-form-block{background:#fff;border:1px solid var(--line);border-radius:14px;
+    padding:14px 16px;margin-bottom:12px;}
+  .t-form-title{font-weight:800;font-size:15px;margin-bottom:12px;color:var(--ink);}
+  .t-lab{display:block;font-weight:700;font-size:13px;margin:10px 0 5px;color:var(--ink);}
+  .t-form-block input[type=text],.t-form-block input[type=number],.t-form-block input[type=date]{
+    width:100%;padding:12px 13px;font-size:16px;border:2px solid var(--line);
+    border-radius:10px;background:#fff;color:var(--ink);}
+  .t-type{display:flex;gap:8px;}
+  .t-type button{flex:1;padding:11px;font-size:14px;font-weight:700;border:2px solid var(--line);
+    background:#fff;color:var(--ink);border-radius:10px;cursor:pointer;}
+  .t-type button.sel{background:var(--yellow);border-color:var(--yellow-dark);}
+  .t-interval{display:flex;gap:8px;}
+  .t-interval button{flex:1;padding:11px;font-size:14px;font-weight:700;border:2px solid var(--line);
+    background:#fff;color:var(--ink);border-radius:10px;cursor:pointer;}
+  .t-interval button.sel{background:var(--yellow);border-color:var(--yellow-dark);}
+  .t-status-line{margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;font-size:14px;text-align:center;}
+  .t-status-line.ok{background:#E3F2E5;color:var(--green);}
+  .t-status-line.warn{background:#FDF3D6;color:#9A7B00;}
+  .t-status-line.bad{background:#FBE3E3;color:var(--red);}
+  .t-save{width:100%;padding:14px;font-size:16px;font-weight:800;background:var(--yellow);
+    color:var(--ink);border:none;border-radius:12px;cursor:pointer;margin-top:4px;}
+  .t-mileage-note{font-size:13px;color:var(--muted);margin-top:6px;}
 </style>
 <!-- Supabase JS SDK -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -374,6 +407,7 @@
   <button id="tabHistory" onclick="switchTab('history')">Історія</button>
   <button id="tabWasher" onclick="switchTab('washer')">Омивач</button>
   <button id="tabCarStat" onclick="switchTab('carstat')">Історія авто</button>
+  <button id="tabTech" onclick="switchTab('tech')">Тех. стан</button>
 </div>
 
 <!-- ВКЛАДКА: ОГЛЯД -->
@@ -505,6 +539,21 @@
     <div id="csResult">
       <div class="cs-empty">Оберіть авто зі списку, щоб побачити повну історію: пошкодження, штрафи, доливи, оцінки.</div>
     </div>
+  </div>
+</div>
+
+<!-- ВКЛАДКА: ТЕХ. СТАН (страховка, техогляд, масло) -->
+<div class="tabpane" id="paneTech">
+  <div class="wrap screen active" id="techListScreen">
+    <div class="section-title">Технічний стан авто</div>
+    <div class="cs-empty" id="techHint" style="padding:6px 0 14px;font-size:13px;text-align:left;">
+      Масло — км до заміни • Страховка і техогляд — дні до кінця
+    </div>
+    <div id="techList"><div class="w-empty">Завантаження…</div></div>
+  </div>
+  <div class="wrap screen" id="techEditScreen">
+    <button class="back" id="techBackBtn">‹ До списку авто</button>
+    <div id="techEdit"></div>
   </div>
 </div>
 
@@ -1410,6 +1459,249 @@ function csSection(title, count, entries, titleExtra){
   return box;
 }
 
+// ============================================================
+// ТЕХ. СТАН — страховка, техогляд, заміна масла
+// ============================================================
+let techData = {};        // {plate: {ins:{num,cost,type,end}, to:{end,cost}, oil:{interval,lastKm,lastDate}, manualKm}}
+let techInspections = null; // кеш підписаних звітів для пробігів
+
+async function techLoad(){
+  document.getElementById("techListScreen").classList.add("active");
+  document.getElementById("techEditScreen").classList.remove("active");
+  const list = document.getElementById("techList");
+  if(!sb){ list.innerHTML='<div class="w-empty">Немає інтернету.</div>'; return; }
+  list.innerHTML='<div class="w-empty">Завантаження…</div>';
+  try{
+    const [stRes, insRes] = await Promise.all([
+      sb.from("app_state").select("value").eq("key","cartech").maybeSingle(),
+      sb.from("inspections").select("signed_at, cars").eq("status","signed").order("signed_at",{ascending:false}).limit(30)
+    ]);
+    if(stRes.error) throw stRes.error;
+    if(insRes.error) throw insRes.error;
+    techData = (stRes.data && stRes.data.value) || {};
+    techInspections = insRes.data || [];
+    techRenderList();
+  }catch(e){
+    console.error("tech load:", e);
+    list.innerHTML='<div class="w-empty">Помилка: '+(e.message||e)+'</div>';
+  }
+}
+
+// актуальний пробіг авто: чернетка > найновіший підписаний звіт > ручний
+function techCurrentKm(plate){
+  const num=v=>{const n=parseFloat(String(v||"").replace(",",".")); return isNaN(n)?0:n;};
+  let best = 0;
+  const d = data[plate];
+  if(d && num(d.mileage)>0) best = Math.max(best, num(d.mileage));
+  if(techInspections){
+    for(const r of techInspections){
+      const c = r.cars && r.cars[plate];
+      if(c && num(c.mileage)>0){ best = Math.max(best, num(c.mileage)); break; }
+    }
+  }
+  const t = techData[plate];
+  if(t && num(t.manualKm)>0) best = Math.max(best, num(t.manualKm));
+  return best;
+}
+function techDaysLeft(dateStr){
+  if(!dateStr) return null;
+  const end = new Date(dateStr+"T23:59:59");
+  return Math.floor((end - new Date())/(1000*60*60*24));
+}
+function techOilLeft(plate){
+  const t = techData[plate];
+  if(!t || !t.oil || !t.oil.interval || !t.oil.lastKm) return null;
+  const cur = techCurrentKm(plate);
+  if(!cur) return null;
+  return (parseFloat(t.oil.lastKm)+parseFloat(t.oil.interval)) - cur;
+}
+function techBadge(label, val, unit, warnAt){
+  if(val===null || val===undefined) return '<span class="t-badge">'+label+': —</span>';
+  let cls = "ok";
+  if(val<=0) cls="bad"; else if(val<=warnAt) cls="warn";
+  const v = (unit==="км") ? Math.round(val).toLocaleString("uk-UA") : val;
+  return '<span class="t-badge '+cls+'">'+label+': '+(val<=0?"прострочено":v+" "+unit)+'</span>';
+}
+
+function techRenderList(){
+  const list = document.getElementById("techList");
+  list.innerHTML="";
+  plates.forEach(p=>{
+    const t = techData[p]||{};
+    const oilLeft = techOilLeft(p);
+    const insDays = techDaysLeft(t.ins && t.ins.end);
+    const toDays  = techDaysLeft(t.to && t.to.end);
+    const card = document.createElement("div");
+    card.className="t-card";
+    card.innerHTML =
+      '<div class="t-plate">'+p+'</div>'+
+      '<div class="t-badges">'+
+        techBadge("Масло", oilLeft, "км", 1000)+
+        techBadge("Страховка", insDays, "дн", 30)+
+        techBadge("Техогляд", toDays, "дн", 30)+
+      '</div>';
+    card.onclick=()=>techOpen(p);
+    list.appendChild(card);
+  });
+}
+
+function techOpen(plate){
+  document.getElementById("techListScreen").classList.remove("active");
+  document.getElementById("techEditScreen").classList.add("active");
+  const t = techData[plate] || {};
+  const ins = t.ins||{}, to = t.to||{}, oil = t.oil||{};
+  const curKm = techCurrentKm(plate);
+  const box = document.getElementById("techEdit");
+  box.innerHTML =
+    '<div class="cs-plate">'+plate+'</div>'+
+    '<div class="t-form-block">'+
+      '<div class="t-form-title">Пробіг</div>'+
+      '<div class="t-mileage-note">Актуальний пробіг: <b>'+(curKm?Math.round(curKm).toLocaleString("uk-UA")+" км":"невідомий")+'</b> (з оглядів)</div>'+
+      '<label class="t-lab">Вказати пробіг вручну (км):</label>'+
+      '<input type="number" id="tManualKm" min="0" placeholder="напр. 152000" value="'+(t.manualKm||"")+'">'+
+    '</div>'+
+    '<div class="t-form-block">'+
+      '<div class="t-form-title">Заміна масла + фільтрів</div>'+
+      '<label class="t-lab">Інтервал заміни (км):</label>'+
+      '<div class="t-interval" id="tIntervalBtns">'+
+        '<button data-v="10000"'+(oil.interval==10000?' class="sel"':'')+'>10 000</button>'+
+        '<button data-v="15000"'+(oil.interval==15000?' class="sel"':'')+'>15 000</button>'+
+      '</div>'+
+      '<label class="t-lab">Або свій інтервал (км):</label>'+
+      '<input type="number" id="tOilInterval" min="0" placeholder="напр. 12000" value="'+(oil.interval&&oil.interval!=10000&&oil.interval!=15000?oil.interval:"")+'">'+
+      '<label class="t-lab">Пробіг при останній заміні (км):</label>'+
+      '<input type="number" id="tOilLastKm" min="0" placeholder="напр. 145000" value="'+(oil.lastKm||"")+'">'+
+      '<label class="t-lab">Дата останньої заміни:</label>'+
+      '<input type="date" id="tOilLastDate" value="'+(oil.lastDate||"")+'">'+
+      '<div id="tOilStatus"></div>'+
+    '</div>'+
+    '<div class="t-form-block">'+
+      '<div class="t-form-title">Страховка</div>'+
+      '<label class="t-lab">Номер поліса:</label>'+
+      '<input type="text" id="tInsNum" placeholder="напр. EP/1234567" value="'+(ins.num||"")+'">'+
+      '<label class="t-lab">Тип:</label>'+
+      '<div class="t-type" id="tInsTypeBtns">'+
+        '<button data-v="Таксі"'+(ins.type==="Таксі"?' class="sel"':'')+'>Таксі</button>'+
+        '<button data-v="Звичайна"'+(ins.type==="Звичайна"?' class="sel"':'')+'>Звичайна</button>'+
+      '</div>'+
+      '<label class="t-lab">Вартість (грн):</label>'+
+      '<input type="number" id="tInsCost" min="0" placeholder="напр. 8500" value="'+(ins.cost||"")+'">'+
+      '<label class="t-lab">Діє до:</label>'+
+      '<input type="date" id="tInsEnd" value="'+(ins.end||"")+'">'+
+      '<div id="tInsStatus"></div>'+
+    '</div>'+
+    '<div class="t-form-block">'+
+      '<div class="t-form-title">Техогляд (ОТК)</div>'+
+      '<label class="t-lab">Діє до:</label>'+
+      '<input type="date" id="tToEnd" value="'+(to.end||"")+'">'+
+      '<label class="t-lab">Вартість (грн):</label>'+
+      '<input type="number" id="tToCost" min="0" placeholder="напр. 900" value="'+(to.cost||"")+'">'+
+      '<div id="tToStatus"></div>'+
+    '</div>'+
+    '<button class="t-save" id="tSaveBtn">Зберегти ✓</button>';
+
+  // кнопки інтервалу
+  box.querySelectorAll("#tIntervalBtns button").forEach(b=>{
+    b.onclick=()=>{
+      box.querySelectorAll("#tIntervalBtns button").forEach(x=>x.classList.remove("sel"));
+      b.classList.add("sel");
+      document.getElementById("tOilInterval").value="";
+      techUpdateStatuses(plate);
+    };
+  });
+  // кнопки типу страховки
+  box.querySelectorAll("#tInsTypeBtns button").forEach(b=>{
+    b.onclick=()=>{
+      box.querySelectorAll("#tInsTypeBtns button").forEach(x=>x.classList.remove("sel"));
+      b.classList.add("sel");
+    };
+  });
+  ["tOilInterval","tOilLastKm","tManualKm","tInsEnd","tToEnd"].forEach(id=>{
+    const el=document.getElementById(id);
+    if(el) el.oninput=()=>techUpdateStatuses(plate);
+  });
+  document.getElementById("tSaveBtn").onclick=()=>techSave(plate);
+  techUpdateStatuses(plate);
+  window.scrollTo(0,0);
+}
+
+function techReadForm(){
+  const selInterval = document.querySelector("#tIntervalBtns button.sel");
+  const customInterval = parseFloat(document.getElementById("tOilInterval").value)||0;
+  const interval = customInterval>0 ? customInterval : (selInterval?parseFloat(selInterval.dataset.v):0);
+  const selType = document.querySelector("#tInsTypeBtns button.sel");
+  return {
+    manualKm: parseFloat(document.getElementById("tManualKm").value)||null,
+    oil:{
+      interval: interval||null,
+      lastKm: parseFloat(document.getElementById("tOilLastKm").value)||null,
+      lastDate: document.getElementById("tOilLastDate").value||null
+    },
+    ins:{
+      num: document.getElementById("tInsNum").value.trim()||null,
+      type: selType?selType.dataset.v:null,
+      cost: parseFloat(document.getElementById("tInsCost").value)||null,
+      end: document.getElementById("tInsEnd").value||null
+    },
+    to:{
+      end: document.getElementById("tToEnd").value||null,
+      cost: parseFloat(document.getElementById("tToCost").value)||null
+    }
+  };
+}
+
+function techUpdateStatuses(plate){
+  const f = techReadForm();
+  // тимчасово застосуємо до розрахунку
+  const saved = techData[plate];
+  techData[plate] = f;
+  const oilLeft = techOilLeft(plate);
+  techData[plate] = saved;
+  const oilEl = document.getElementById("tOilStatus");
+  if(oilLeft===null){ oilEl.innerHTML=""; }
+  else{
+    const cls = oilLeft<=0?"bad":(oilLeft<=1000?"warn":"ok");
+    oilEl.innerHTML='<div class="t-status-line '+cls+'">'+
+      (oilLeft<=0?"⚠ Заміна прострочена на "+Math.abs(Math.round(oilLeft)).toLocaleString("uk-UA")+" км"
+       :"До заміни: "+Math.round(oilLeft).toLocaleString("uk-UA")+" км")+'</div>';
+  }
+  const insDays = techDaysLeft(f.ins.end);
+  const insEl = document.getElementById("tInsStatus");
+  insEl.innerHTML = insDays===null?"":'<div class="t-status-line '+(insDays<=0?"bad":(insDays<=30?"warn":"ok"))+'">'+
+    (insDays<=0?"⚠ Страховка прострочена":"До кінця страховки: "+insDays+" дн")+'</div>';
+  const toDays = techDaysLeft(f.to.end);
+  const toEl = document.getElementById("tToStatus");
+  toEl.innerHTML = toDays===null?"":'<div class="t-status-line '+(toDays<=0?"bad":(toDays<=30?"warn":"ok"))+'">'+
+    (toDays<=0?"⚠ Техогляд прострочений":"До кінця техогляду: "+toDays+" дн")+'</div>';
+}
+
+async function techSave(plate){
+  if(!sb){ alert("Немає з'єднання з базою."); return; }
+  const btn=document.getElementById("tSaveBtn");
+  btn.disabled=true; const old=btn.textContent; btn.textContent="Зберігаю…";
+  try{
+    techData[plate] = techReadForm();
+    const {error} = await sb.from("app_state").upsert({key:"cartech", value:techData});
+    if(error) throw error;
+    flashBadge("Збережено ✓");
+    // назад до списку
+    document.getElementById("techListScreen").classList.add("active");
+    document.getElementById("techEditScreen").classList.remove("active");
+    techRenderList();
+    window.scrollTo(0,0);
+  }catch(e){ alert("Помилка: "+(e.message||e)); }
+  finally{ btn.disabled=false; btn.textContent=old; }
+}
+
+document.addEventListener("DOMContentLoaded", ()=>{
+  const b=document.getElementById("techBackBtn");
+  if(b) b.onclick=()=>{
+    document.getElementById("techListScreen").classList.add("active");
+    document.getElementById("techEditScreen").classList.remove("active");
+    window.scrollTo(0,0);
+  };
+});
+
 // ---- Ініт: перевіряємо сесію ----
 (async function initAuth(){
   // підставити email як підказку — навіть якщо sb ще не готовий
@@ -1434,6 +1726,7 @@ document.addEventListener("DOMContentLoaded", ()=>{
 const DEFAULT_PLATES = ["КА5072НА","ВС0700МК","ВС2382ТР","ВС9420ХЕ","ВС6273ХС","ВС8021МЕ","ВС1449ХВ","ВС9266KX","ВС9737ХС","ВС2958РК","ВС8132TH","ВС9109РР","ВС6846YA","BC0734TA","ВС9234МІ","BC9586TE","BC9469TE","ВС0459МО","ВС5661ХЕ","ВС4993ХЕ","ВС5660ХЕ","АЕ5771ОР","ВМ6483ЕН"];
 const REFILL_OPTS = ["0.5 л","1 л","2 л","5 л"];
 const FIELDS = [
+  {key:"mileage", label:"Пробіг авто (км)",        type:"number", hint:"На момент огляду"},
   {key:"clean",   label:"Чистота авто",            type:"scale"},
   {key:"oil",     label:"Моторне масло",           type:"yn", refillKey:"oilAdd",     refillLabel:"Скільки долив масла"},
   {key:"coolant", label:"Охолоджувальна рідина",   type:"yn", refillKey:"coolantAdd", refillLabel:"Скільки долив охолоджувальної"},
@@ -1545,12 +1838,14 @@ function switchTab(name){
   document.getElementById("paneHistory").classList.toggle("active",name==="history");
   document.getElementById("paneWasher").classList.toggle("active",name==="washer");
   document.getElementById("paneCarStat").classList.toggle("active",name==="carstat");
+  document.getElementById("paneTech").classList.toggle("active",name==="tech");
   document.getElementById("tabInspect").classList.toggle("sel",name==="inspect");
   document.getElementById("tabCars").classList.toggle("sel",name==="cars");
   document.getElementById("tabReport").classList.toggle("sel",name==="report");
   document.getElementById("tabHistory").classList.toggle("sel",name==="history");
   document.getElementById("tabWasher").classList.toggle("sel",name==="washer");
   document.getElementById("tabCarStat").classList.toggle("sel",name==="carstat");
+  document.getElementById("tabTech").classList.toggle("sel",name==="tech");
   // нижні панелі
   hideAllBars();
   if(name==="inspect"){
@@ -1560,6 +1855,7 @@ function switchTab(name){
   else if(name==="history"){ historyLoad(); }
   else if(name==="washer"){ washerLoad(); }
   else if(name==="carstat"){ carStatInit(); }
+  else if(name==="tech"){ techLoad(); }
   window.scrollTo(0,0);
 }
 function hideAllBars(){ ["abInspectOne","abInspectList","abReport"].forEach(id=>document.getElementById(id).style.display="none"); }
@@ -1681,6 +1977,14 @@ function buildFields(){
       const ta=document.createElement("textarea"); ta.value=r[f.key]||""; ta.placeholder="Напишіть тут…";
       ta.oninput=()=>{ r[f.key]=ta.value; }; ta.onblur=()=>{ saveData(); flashSaved(); };
       div.appendChild(ta);
+    } else if(f.type==="number"){
+      const inp=document.createElement("input");
+      inp.className="qty-input"; inp.type="number"; inp.inputMode="numeric";
+      inp.min="0"; inp.placeholder="0";
+      if(r[f.key]!=null) inp.value=r[f.key];
+      inp.oninput=()=>{ r[f.key]=inp.value; };
+      inp.onblur=()=>{ saveData(); flashSaved(); };
+      div.appendChild(inp);
     } else if(f.type==="money"){
       const wrap=document.createElement("div");
       wrap.style.cssText="display:flex;gap:8px;align-items:stretch;";
@@ -1818,6 +2122,7 @@ const ynAdd=(yn,add)=>{ const t=ynText(yn); return (yn==="no"&&add)?("Ні ("+ad
 const REPORT_COLS = [
   {h:"Номерні знаки", w:140, get:(p,c)=>p, align:"left"},
   {h:"Час огляду",    w:120, get:(p,c)=>c.doneAt||"", align:"center"},
+  {h:"Пробіг, км",    w:80,  get:(p,c)=>c.mileage||"", align:"center"},
   {h:"Чистота 1-5",   w:62,  get:(p,c)=>sc(c.clean)},
   {h:"Моторне масло", w:88,  get:(p,c)=>ynAdd(c.oil,c.oilAdd)},
   {h:"Охолодж. рідина",w:88, get:(p,c)=>ynAdd(c.coolant,c.coolantAdd)},
