@@ -1459,6 +1459,15 @@ function csSection(title, count, entries, titleExtra){
   return box;
 }
 
+// ---- Довідник авто (модель, VIN) та імпортовані дані страховок/ТО ----
+const PLATE_L2C = {A:"А",B:"В",C:"С",E:"Е",H:"Н",I:"І",K:"К",M:"М",O:"О",P:"Р",T:"Т",X:"Х",Y:"У"};
+function normPlate(p){
+  return String(p||"").trim().toUpperCase().split("").map(ch=>PLATE_L2C[ch]||ch).join("");
+}
+const CAR_INFO = {"ВС0700МС": {"model": "Volkswagen polo", "vin": "XW8ZZZ61ZJG040194", "year": "2018", "color": "Білий"}, "ВС2382ТР": {"model": "Toyota Corolla", "vin": "NMTBZ4BE70R087552", "year": "2021", "color": "Білий"}, "ВС7773НХ": {"model": "Toyota Corolla", "vin": "NMTBT9JE10R033065", "year": "2016", "color": "Сірий"}, "ВС0734ТА": {"model": "Toyota Corolla", "vin": "NMTBE9BE70R104083", "year": "2021", "color": "Чорний"}, "ВС1449ХВ": {"model": "Toyota Corolla", "vin": "SB1Z93BE30E223339", "year": "2021", "color": "Чорний"}, "ВС9420ХЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R043226", "year": "2020", "color": "Сірий"}, "ВС9266КХ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE10R056457", "year": "2020", "color": "Білий"}, "ВС8132ТН": {"model": "Hyundai Kona", "vin": "KMHK381EGLU011216", "year": "2019", "color": "Темно-сірий"}, "ВС9109РР": {"model": "Toyota Corolla", "vin": "NMTBZ4BE60R148843", "year": "2022", "color": "Білий"}, "ВС6846УА": {"model": "Nissan Sylphy", "vin": "LGBH1YEA0KY755792", "year": "2019", "color": "Білий"}, "КА5072НА": {"model": "Kia Ceed", "vin": "U5YH5816BNL124354", "year": "2022", "color": "Білий"}, "ВС2958РК": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R085170", "year": "2021", "color": "Білий"}, "ВС8021МЕ": {"model": "Hyundai accent", "vin": "MALC741BBMM269903", "year": "2021", "color": "Темно-сірий"}, "ВС9234МІ": {"model": "Hyundai accent", "vin": "MALC741BBMM269935", "year": "2021", "color": "Чорний"}, "ВС9469ТЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE10R119072", "year": "2021", "color": "Зелений"}, "ВС9586ТЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R115638", "year": "2021", "color": "Білий"}, "ВС3281ХВ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE80R104018", "year": "2021", "color": "Сірий"}, "ВС6273ХС": {"model": "Toyota Corolla", "vin": "SB1Z93BE80E257101", "year": "2021", "color": "Білий"}, "ВС9737ХС": {"model": "Toyota Corolla Cross Hybrid", "vin": "JTNABACBX0J001289", "year": "2022", "color": "Білий"}, "ВС0459МО": {"model": "Toyota Corolla", "vin": "NMTBZ4BE50R016530", "year": "2019", "color": "Білий"}, "ВС5660ХЕ": {"model": "Toyota Corolla", "vin": "NMTBZ4BE90R059851", "year": "2020", "color": "Білий"}, "ВС5661ХЕ": {"model": "Toyota Corolla Hybrid", "vin": "NMTBZ4BE50R103506", "year": "2021", "color": "Сірий"}, "ВС4993ХЕ": {"model": "Toyota Corolla Hybrid", "vin": "NMTBZ4BE40R118644", "year": "2021", "color": "Сірий"}, "ВС5622ХН": {"model": "Toyota Corolla", "vin": "NMTBZ4BE80R084207", "year": "2021", "color": "Чорний"}, "ВС5662ХН": {"model": "Toyota Corolla", "vin": "SB1Z93BE70E196159", "year": "2021", "color": "Білий"}, "ВС9003ХН": {"model": "Toyota Prius", "vin": "JTDADABU4P3006522", "year": "2023", "color": "Чорний"}};
+const IMPORT_TECH = {"ВС2958РК": {"ins": {"num": "EP-231704975", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-08-18", "type": "Таксі"}, "to": {"end": "2026-08-18", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 128265.0, "lastDate": null, "history": []}, "manualKm": 136886.0}, "ВС9234МІ": {"ins": {"num": "EP-232609308", "co": "ПАТ ТАС", "cost": 24806, "end": "2026-09-24", "type": "Таксі"}, "to": {"end": "2026-09-25", "cost": 2500}, "oil": {"interval": 10000.0, "lastKm": 137149.0, "lastDate": null, "history": []}, "manualKm": 137149.0}, "ВС5662ХН": {"ins": {"num": "234134915", "co": "ПАТ ТАС", "cost": 2527, "end": "2026-11-28", "type": "Звичайна"}, "oil": {"interval": 15000.0, "lastKm": 95624.0, "lastDate": null, "history": []}, "manualKm": 99230.0}, "ВС9737ХС": {"ins": {"num": "ЕР-236215118", "co": "ПАТ ТАС", "cost": 15371.48, "end": "2027-02-15", "type": "Таксі"}, "to": {"end": "2027-02-16", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 82048.0, "lastDate": null, "history": []}, "manualKm": 85048.0}, "ВС0700МС": {"ins": {"num": "EP-231554193", "co": "ПАТ ТАС", "cost": 24806, "end": "2026-08-12", "type": "Таксі"}, "to": {"end": "2027-02-18", "cost": 2500}, "oil": {"interval": 10000.0, "lastKm": 160511.0, "lastDate": null, "history": []}, "manualKm": 165532.0}, "КА5072НА": {"ins": {"num": "EP-231704924", "co": "ПАТ ТАС", "cost": 22325, "end": "2026-08-18", "type": "Таксі"}, "to": {"end": "2026-08-13", "cost": 2900}, "oil": {"interval": 10000.0, "lastKm": 114588.0, "lastDate": null, "history": []}, "manualKm": 124435.0}, "ВС9109РР": {"ins": {"num": "ЕР-233087076", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-10-15", "type": "Таксі"}, "to": {"end": "2026-10-14", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 132181.0, "lastDate": null, "history": []}, "manualKm": 135909.0}, "ВС6846УА": {"ins": {"num": "239083566", "co": "ПАТ ТАС", "cost": 31880, "end": "2027-05-30", "type": "Таксі"}, "to": {"end": "2026-08-14", "cost": 1200}}, "ВС9586ТЕ": {"ins": {"num": "EP-231125371", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-07-27", "type": "Таксі"}, "to": {"end": "2026-07-29", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 122685.0, "lastDate": null, "history": []}, "manualKm": 122685.0}, "ВС5661ХЕ": {"ins": {"num": "238376139", "co": "ПАТ ТАС", "cost": 27739, "end": "2027-05-05", "type": "Звичайна"}, "to": {"end": "2027-05-06", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 66929.0, "lastDate": null, "history": []}, "manualKm": 70935.0}, "ВС6273ХС": {"ins": {"num": "235602807", "co": "ПАТ ТАС", "cost": 26279, "end": "2027-01-18", "type": "Таксі"}, "to": {"end": "2027-01-16", "cost": 2512.56}, "oil": {"interval": 15000.0, "lastKm": 114907.0, "lastDate": null, "history": []}, "manualKm": 114907.0}, "ВС8021МЕ": {"ins": {"num": "239242063", "co": "ПАТ ТАС", "cost": 25049, "end": "2027-06-02", "type": "Таксі"}, "to": {"end": "2026-07-11", "cost": 2900}, "oil": {"interval": 10000.0, "lastKm": 148655.0, "lastDate": null, "history": []}, "manualKm": 151916.0}, "ВС4993ХЕ": {"ins": {"num": "238629815", "co": "ПАТ ТАС", "cost": 5840, "end": "2027-05-12", "type": "Звичайна"}, "oil": {"interval": 15000.0, "lastKm": 17288.0, "lastDate": null, "history": []}, "manualKm": 19761.0}, "ВС8132ТН": {"ins": {"num": "ЕР-235826578", "co": "ПАТ ТАС", "cost": 22212.51, "end": "2027-01-30", "type": "Таксі"}, "to": {"end": "2027-01-27", "cost": 2512.56}, "oil": {"interval": 15000.0, "lastKm": 83116.0, "lastDate": null, "history": []}, "manualKm": 89007.0}, "ВС9469ТЕ": {"ins": {"num": "EP-231940940", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-08-27", "type": "Таксі"}, "to": {"end": "2026-08-28", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 91713.0, "lastDate": null, "history": []}, "manualKm": 103581.0}, "ВС5660ХЕ": {"ins": {"num": "EP-236966511", "co": "USG", "cost": 6302, "end": "2026-12-23", "type": "Звичайна"}, "to": {"end": "2027-05-25", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 82721.0, "lastDate": null, "history": []}, "manualKm": 83792.0}, "ВС2382ТР": {"ins": {"num": "EP-231163674", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-07-28", "type": "Таксі"}, "to": {"end": "2026-07-25", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 83218.0, "lastDate": null, "history": []}, "manualKm": 91513.0}, "ВС0459МО": {"ins": {"num": "238199070", "co": "ПАТ ТАС", "cost": 16145, "end": "2027-04-29", "type": "Таксі"}, "to": {"end": "2027-02-18", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 129285.0, "lastDate": null, "history": []}, "manualKm": 133446.0}, "ВС9420ХЕ": {"ins": {"num": "EP-230386716", "co": "ПАТ ТАС", "cost": 5256, "end": "2027-06-29", "type": "Звичайна"}, "to": {"end": "2027-06-30", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 164112.0, "lastDate": null, "history": []}, "manualKm": 176329.0}, "ВС9003ХН": {"oil": {"interval": 15000.0, "lastKm": null, "lastDate": null, "history": []}}, "ВС3281ХВ": {"ins": {"num": "EP-234151548", "co": "ПАТ ТАС", "cost": 7150, "end": "2026-11-28", "type": "Таксі"}, "to": {"end": "2027-07-08", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 43228.0, "lastDate": null, "history": []}, "manualKm": 43228.0}, "ВС5622ХН": {"ins": {"num": "232788021", "co": "Арсенал", "cost": 4638, "end": "2026-10-02", "type": "Звичайна"}, "oil": {"interval": 15000.0, "lastKm": 57015.0, "lastDate": null, "history": []}, "manualKm": 58835.0}, "ВС1449ХВ": {"ins": {"num": "EP-233781506", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-11-16", "type": "Таксі"}, "to": {"end": "2026-11-14", "cost": 2500}, "oil": {"interval": 15000.0, "lastKm": 133096.0, "lastDate": null, "history": []}, "manualKm": 133550.0}, "ВС0734ТА": {"ins": {"num": "ЕР-236454491", "co": "ПАТ ТАС", "cost": 22544, "end": "2027-02-27", "type": "Таксі"}, "to": {"end": "2027-03-02", "cost": 2500}, "oil": {"interval": 10000.0, "lastKm": 132502.0, "lastDate": null, "history": []}, "manualKm": 139022.0}, "ВС9266КХ": {"ins": {"num": "234722031", "co": "ПАТ ТАС", "cost": 27284, "end": "2026-12-22", "type": "Таксі"}, "to": {"end": "2026-12-23", "cost": 2900}, "oil": {"interval": 15000.0, "lastKm": 148472.0, "lastDate": null, "history": []}, "manualKm": 156141.0}};
+function carInfoFor(plate){ return CAR_INFO[normPlate(plate)] || null; }
+
 // ============================================================
 // ТЕХ. СТАН — страховка, техогляд, заміна масла
 // ============================================================
@@ -1480,6 +1489,17 @@ async function techLoad(){
     if(insRes.error) throw insRes.error;
     techData = (stRes.data && stRes.data.value) || {};
     techInspections = insRes.data || [];
+    // підтягнути імпортовані дані (страховки/ТО з файлів) для авто, у яких ще немає запису
+    let seeded = false;
+    plates.forEach(p=>{
+      if(!techData[p]){
+        const imp = IMPORT_TECH[normPlate(p)];
+        if(imp){ techData[p] = JSON.parse(JSON.stringify(imp)); seeded = true; }
+      }
+    });
+    if(seeded){
+      try{ await sb.from("app_state").upsert({key:"cartech", value:techData}); }catch(e){ console.warn("seed save:", e); }
+    }
     techRenderList();
   }catch(e){
     console.error("tech load:", e);
@@ -1531,10 +1551,11 @@ function techRenderList(){
     const oilLeft = techOilLeft(p);
     const insDays = techDaysLeft(t.ins && t.ins.end);
     const toDays  = techDaysLeft(t.to && t.to.end);
+    const info = carInfoFor(p);
     const card = document.createElement("div");
     card.className="t-card";
     card.innerHTML =
-      '<div class="t-plate">'+p+'</div>'+
+      '<div class="t-plate">'+p+(info?' <span style="font-size:13px;font-weight:600;color:#7A6F50;">'+info.model+(info.year?" • "+info.year:"")+'</span>':'')+'</div>'+
       '<div class="t-badges">'+
         techBadge("Масло", oilLeft, "км", 1000)+
         techBadge("Страховка", insDays, "дн", 30)+
@@ -1551,12 +1572,25 @@ function techOpen(plate){
   const t = techData[plate] || {};
   const ins = t.ins||{}, to = t.to||{}, oil = t.oil||{};
   const curKm = techCurrentKm(plate);
+  const info = carInfoFor(plate);
+  const oilHist = (oil.history||[]).slice().reverse();
   const box = document.getElementById("techEdit");
   box.innerHTML =
     '<div class="cs-plate">'+plate+'</div>'+
+    (info?
+    '<div class="t-form-block">'+
+      '<div class="t-form-title">Про авто</div>'+
+      '<div style="font-size:15px;font-weight:700;">'+info.model+'</div>'+
+      '<div style="font-size:13px;color:#7A6F50;margin-top:2px;">'+[info.year,info.color].filter(Boolean).join(" • ")+'</div>'+
+      '<label class="t-lab">VIN-код (для підбору запчастин):</label>'+
+      '<div style="display:flex;gap:8px;">'+
+        '<input type="text" id="tVin" readonly value="'+info.vin+'" style="flex:1;font-family:monospace;font-size:14px;">'+
+        '<button class="w-mini-btn" id="tVinCopy">Копіювати</button>'+
+      '</div>'+
+    '</div>':'')+
     '<div class="t-form-block">'+
       '<div class="t-form-title">Пробіг</div>'+
-      '<div class="t-mileage-note">Актуальний пробіг: <b>'+(curKm?Math.round(curKm).toLocaleString("uk-UA")+" км":"невідомий")+'</b> (з оглядів)</div>'+
+      '<div class="t-mileage-note">Актуальний пробіг: <b>'+(curKm?Math.round(curKm).toLocaleString("uk-UA")+" км":"невідомий")+'</b></div>'+
       '<label class="t-lab">Вказати пробіг вручну (км):</label>'+
       '<input type="number" id="tManualKm" min="0" placeholder="напр. 152000" value="'+(t.manualKm||"")+'">'+
     '</div>'+
@@ -1574,11 +1608,18 @@ function techOpen(plate){
       '<label class="t-lab">Дата останньої заміни:</label>'+
       '<input type="date" id="tOilLastDate" value="'+(oil.lastDate||"")+'">'+
       '<div id="tOilStatus"></div>'+
+      '<button class="t-save" id="tOilDoneBtn" style="background:#E3F2E5;color:#1E7A2E;margin-top:12px;">✓ Відмітити заміну (сьогодні)</button>'+
+      (oilHist.length?
+        '<label class="t-lab" style="margin-top:14px;">Історія замін:</label>'+
+        oilHist.map(h=>'<div class="cs-entry refill"><div class="cs-entry-date">'+(h.date?isoToHuman(h.date):"—")+'</div><div class="cs-entry-body">Заміна на пробігу <b>'+Math.round(h.km).toLocaleString("uk-UA")+' км</b></div></div>').join('')
+      :'')+
     '</div>'+
     '<div class="t-form-block">'+
       '<div class="t-form-title">Страховка</div>'+
       '<label class="t-lab">Номер поліса:</label>'+
       '<input type="text" id="tInsNum" placeholder="напр. EP/1234567" value="'+(ins.num||"")+'">'+
+      '<label class="t-lab">Страхова компанія:</label>'+
+      '<input type="text" id="tInsCo" placeholder="напр. ПАТ ТАС" value="'+(ins.co||"")+'">'+
       '<label class="t-lab">Тип:</label>'+
       '<div class="t-type" id="tInsTypeBtns">'+
         '<button data-v="Таксі"'+(ins.type==="Таксі"?' class="sel"':'')+'>Таксі</button>'+
@@ -1620,6 +1661,40 @@ function techOpen(plate){
     const el=document.getElementById(id);
     if(el) el.oninput=()=>techUpdateStatuses(plate);
   });
+  // копіювання VIN
+  const vinBtn = document.getElementById("tVinCopy");
+  if(vinBtn) vinBtn.onclick = async ()=>{
+    const vin = document.getElementById("tVin").value;
+    try{
+      await navigator.clipboard.writeText(vin);
+      vinBtn.textContent="Скопійовано ✓";
+      setTimeout(()=>vinBtn.textContent="Копіювати", 1500);
+    }catch(e){
+      // запасний спосіб
+      const inp=document.getElementById("tVin"); inp.select(); document.execCommand("copy");
+      vinBtn.textContent="Скопійовано ✓";
+      setTimeout(()=>vinBtn.textContent="Копіювати", 1500);
+    }
+  };
+  // відмітка заміни масла: бере поточний пробіг, оновлює lastKm/lastDate, пише в історію
+  const doneBtn = document.getElementById("tOilDoneBtn");
+  if(doneBtn) doneBtn.onclick = async ()=>{
+    const manual = parseFloat(document.getElementById("tManualKm").value)||0;
+    const km = manual>0 ? manual : techCurrentKm(plate);
+    if(!km){ alert("Спершу вкажіть актуальний пробіг (поле «Вказати пробіг вручну» або з огляду)."); return; }
+    if(!confirm("Записати заміну масла сьогодні на пробігу "+Math.round(km).toLocaleString("uk-UA")+" км?")) return;
+    const f = techReadForm();
+    f.oil.lastKm = km;
+    f.oil.lastDate = isoToday();
+    f.oil.history = ((techData[plate]&&techData[plate].oil&&techData[plate].oil.history)||[]).concat([{date:isoToday(), km:km}]);
+    techData[plate] = f;
+    try{
+      const {error} = await sb.from("app_state").upsert({key:"cartech", value:techData});
+      if(error) throw error;
+      flashBadge("Заміну записано ✓");
+      techOpen(plate); // оновити форму зі свіжими даними
+    }catch(e){ alert("Помилка: "+(e.message||e)); }
+  };
   document.getElementById("tSaveBtn").onclick=()=>techSave(plate);
   techUpdateStatuses(plate);
   window.scrollTo(0,0);
@@ -1630,15 +1705,20 @@ function techReadForm(){
   const customInterval = parseFloat(document.getElementById("tOilInterval").value)||0;
   const interval = customInterval>0 ? customInterval : (selInterval?parseFloat(selInterval.dataset.v):0);
   const selType = document.querySelector("#tInsTypeBtns button.sel");
+  const coEl = document.getElementById("tInsCo");
+  const plateNow = document.querySelector("#techEdit .cs-plate");
+  const prev = plateNow && techData[plateNow.textContent] || {};
   return {
     manualKm: parseFloat(document.getElementById("tManualKm").value)||null,
     oil:{
       interval: interval||null,
       lastKm: parseFloat(document.getElementById("tOilLastKm").value)||null,
-      lastDate: document.getElementById("tOilLastDate").value||null
+      lastDate: document.getElementById("tOilLastDate").value||null,
+      history: (prev.oil && prev.oil.history) || []
     },
     ins:{
       num: document.getElementById("tInsNum").value.trim()||null,
+      co: coEl ? (coEl.value.trim()||null) : null,
       type: selType?selType.dataset.v:null,
       cost: parseFloat(document.getElementById("tInsCost").value)||null,
       end: document.getElementById("tInsEnd").value||null
