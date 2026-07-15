@@ -611,6 +611,7 @@
 </div><!-- /appMain -->
 
 <input type="file" id="photoInput" accept="image/*" capture="environment" multiple style="display:none;">
+<input type="file" id="photoInputGallery" accept="image/*" multiple style="display:none;">
 
 <!-- модальне вікно підпису -->
 <div class="modal-bg" id="signModal">
@@ -2514,12 +2515,32 @@ function buildFields(){
       wrap.appendChild(curBox);
       div.appendChild(wrap);
     } else if(f.type==="photo"){
-      const add=document.createElement("button"); add.className="photo-add"; add.innerHTML="📷 Додати фото";
-      add.onclick=openPhotoPicker; div.appendChild(add);
+      const btnRow=document.createElement("div");
+      btnRow.style.cssText="display:flex;gap:8px;";
+      const add=document.createElement("button"); add.className="photo-add"; add.innerHTML="📷 Зробити фото";
+      add.style.flex="1";
+      add.onclick=openPhotoPicker;
+      const gal=document.createElement("button"); gal.className="photo-add"; gal.innerHTML="🖼 З галереї";
+      gal.style.flex="1";
+      gal.onclick=openGalleryPicker;
+      btnRow.appendChild(add); btnRow.appendChild(gal);
+      div.appendChild(btnRow);
       const grid=document.createElement("div"); grid.className="photos";
       (r.photos||[]).forEach((item,idx)=>{
         const t=document.createElement("div"); t.className="photo-thumb";
-        const img=document.createElement("img"); img.src=photoSrc(item); t.appendChild(img);
+        const src=photoSrc(item);
+        if(src){
+          const img=document.createElement("img"); img.src=src;
+          img.style.cursor="pointer";
+          img.onclick=()=>viewPhoto(src);
+          t.appendChild(img);
+        }else{
+          // фото зроблене на іншому пристрої, ще не в хмарі
+          const ph=document.createElement("div");
+          ph.style.cssText="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:11px;color:#7A6F50;text-align:center;padding:4px;";
+          ph.textContent="⏳ фото на іншому пристрої";
+          t.appendChild(ph);
+        }
         const del=document.createElement("button"); del.className="del"; del.textContent="×";
         del.onclick=()=>{ r.photos.splice(idx,1); saveData(); buildFields(); };
         t.appendChild(del); grid.appendChild(t);
@@ -2531,13 +2552,51 @@ function buildFields(){
 
 // ---------- фото ----------
 const photoInput=document.getElementById("photoInput");
+const photoInputGallery=document.getElementById("photoInputGallery");
 function openPhotoPicker(){ photoInput.value=""; photoInput.click(); }
-photoInput.addEventListener("change", async (e)=>{
-  const files=Array.from(e.target.files||[]); const r=rec(currentPlate);
+function openGalleryPicker(){ photoInputGallery.value=""; photoInputGallery.click(); }
+async function handlePhotoFiles(files){
+  const r=rec(currentPlate);
   if(!r.photos)r.photos=[];
-  for(const file of files){ r.photos.push(await resizeImage(file,1000,0.6)); }
+  for(const file of files){
+    const dataUrl = await resizeImage(file,1000,0.6);
+    // одразу вантажимо в хмару — щоб фото було видно на всіх пристроях
+    let stored = dataUrl; // запасний варіант: base64 локально (офлайн)
+    if(sb){
+      try{
+        setBadge("Завантаження фото…");
+        if(!sbCurrentInspectionId) await sbSaveStrict();
+        const res = await sbUploadPhoto(dataUrl, sbCurrentInspectionId, currentPlate, r.photos.length);
+        stored = res; // {url, path}
+        setBadge("");
+      }catch(err){
+        console.warn("миттєве завантаження фото не вдалося, лишаю локально:", err);
+        setBadge("Фото локально (офлайн)", "err");
+      }
+    }
+    r.photos.push(stored);
+  }
   saveData(); buildFields(); flashSaved();
-});
+}
+photoInput.addEventListener("change", (e)=>handlePhotoFiles(Array.from(e.target.files||[])));
+photoInputGallery.addEventListener("change", (e)=>handlePhotoFiles(Array.from(e.target.files||[])));
+// перегляд фото на весь екран
+function viewPhoto(src){
+  const ov=document.createElement("div");
+  ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:5000;display:flex;align-items:center;justify-content:center;padding:12px;";
+  const img=document.createElement("img");
+  img.src=src;
+  img.style.cssText="max-width:100%;max-height:92%;border-radius:8px;object-fit:contain;";
+  ov.appendChild(img);
+  const x=document.createElement("button");
+  x.textContent="✕";
+  x.style.cssText="position:absolute;top:14px;right:14px;background:rgba(255,255,255,.15);color:#fff;border:none;font-size:22px;padding:8px 14px;border-radius:10px;cursor:pointer;";
+  ov.appendChild(x);
+  const close=()=>ov.remove();
+  ov.onclick=close; x.onclick=close;
+  img.onclick=(e)=>e.stopPropagation();
+  document.body.appendChild(ov);
+}
 // повертає URL для <img> з обох форматів (base64 dataURL або {url,path})
 function photoSrc(item){
   if(!item) return "";
@@ -2987,7 +3046,8 @@ async function collectPages(){
   plates.forEach(p=>{
     const c=rec(p);
     (c.photos||[]).forEach(item=>{
-      allPhotos.push({plate:p, damage:c.damage||"", src:photoSrc(item)});
+      const src=photoSrc(item); if(!src) return;
+      allPhotos.push({plate:p, damage:c.damage||"", src});
     });
   });
   if(allPhotos.length){
@@ -3122,7 +3182,12 @@ function buildReportView(){
     withPhotos.forEach(p=>{
       const t=document.createElement("div"); t.className="rp-car"; t.textContent=p; ph.appendChild(t);
       const g=document.createElement("div"); g.className="rp-grid";
-      rec(p).photos.forEach(item=>{ const im=document.createElement("img"); im.src=photoSrc(item); g.appendChild(im); });
+      rec(p).photos.forEach(item=>{
+        const src=photoSrc(item); if(!src) return;
+        const im=document.createElement("img"); im.src=src;
+        im.style.cursor="pointer"; im.onclick=()=>viewPhoto(src);
+        g.appendChild(im);
+      });
       ph.appendChild(g);
     });
   }
