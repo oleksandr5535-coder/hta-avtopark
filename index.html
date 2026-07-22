@@ -1152,10 +1152,13 @@ async function historyDelete(r){
 // ============================================================
 const WASHER_THRESHOLD_KEY = "washer_threshold";
 function washerParseLiters(str){
-  // "2 л", "1.5", "0.5л" → число
+  // "2 л", "1.5", "0.5л" → число (в літрах)
   if(str==null) return 0;
   const m = String(str).replace(",",".").match(/([0-9]+(?:\.[0-9]+)?)/);
-  return m ? parseFloat(m[1]) : 0;
+  let n = m ? parseFloat(m[1]) : 0;
+  // захист від одиниць: >10 на одне авто — це грами/мл, конвертуємо
+  if(n > 10) n = n/1000;
+  return n;
 }
 function washerThreshold(){
   return alertCfg.washerL || 10;
@@ -2287,6 +2290,28 @@ async function sbLoadPlates(){
   }
 }
 
+// ---- період пн-пт ----
+function mondayOf(d){ const dt=new Date(d); const day=(dt.getDay()+6)%7; dt.setDate(dt.getDate()-day); return dt; }
+function fmtISODate(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+function currentWeekPeriod(){
+  const mon = mondayOf(new Date());
+  const fri = new Date(mon); fri.setDate(mon.getDate()+4);
+  return {from: fmtISODate(mon), to: fmtISODate(fri)};
+}
+// наступний період після поточного: +7 днів, вирівняно на пн-пт
+function advancePeriod(){
+  let base;
+  try{ base = settings.from ? new Date(settings.from+"T00:00:00") : new Date(); }
+  catch(e){ base = new Date(); }
+  if(isNaN(base.getTime())) base = new Date();
+  base.setDate(base.getDate()+7);
+  const mon = mondayOf(base);
+  const fri = new Date(mon); fri.setDate(mon.getDate()+4);
+  settings.from = fmtISODate(mon);
+  settings.to   = fmtISODate(fri);
+  settings.week = (settings.week % 4) + 1;
+}
+
 // один ключ — дані живуть, поки не натиснути "Очистити"
 function loadSession(){
   try{
@@ -2298,6 +2323,9 @@ function loadSession(){
       return o.cars||{};
     }
   }catch(e){}
+  // перший запуск: період = поточний тиждень пн-пт
+  const wk = currentWeekPeriod();
+  settings.from = wk.from; settings.to = wk.to;
   return {};
 }
 function saveData(){
@@ -2479,10 +2507,20 @@ function buildFields(){
       });
       div.appendChild(opts);
       const inp=document.createElement("input"); inp.className="qty-input";
-      inp.placeholder="або вписати, напр. 3 л";
+      inp.placeholder="або вписати В ЛІТРАХ, напр. 0.5";
       if(r[f.qKey] && !REFILL_OPTS.includes(r[f.qKey])) inp.value=r[f.qKey];
       inp.oninput=()=>{ r[f.qKey]=inp.value; };
-      inp.onblur=()=>{ saveData(); flashSaved(); };
+      inp.onblur=()=>{
+        // захист від одиниць: у бачок не влазить >10 л, отже 200 = 200 г → 0.2 л
+        const n=parseFloat(String(inp.value).replace(",","."));
+        if(n && n>10){
+          const litres=(n/1000);
+          const shown=(litres%1===0?litres.toFixed(0):litres.toFixed(litres<0.1?3:1))+" л";
+          inp.value=shown; r[f.qKey]=shown;
+          alert("Ви ввели "+n+" — схоже, це грами/мілілітри.\nЗаписую як "+shown+".\n(Кількість вказується в літрах, напр. 0.5)");
+        }
+        saveData(); flashSaved();
+      };
       div.appendChild(inp);
     } else if(f.type==="text"){
       const ta=document.createElement("textarea"); ta.value=r[f.key]||""; ta.placeholder="Напишіть тут…";
@@ -3238,6 +3276,12 @@ document.getElementById("signConfirm").onclick=async()=>{
     lastSignStamp = null;
     // локальний резерв теж прибираємо
     try{ localStorage.removeItem(DATA_KEY); }catch(e){}
+    // запропонувати наступний період: наступний тиждень пн-пт, тиждень +1
+    advancePeriod();
+    dateFrom.value = settings.from;
+    dateTo.value   = settings.to;
+    renderWeek();
+    saveData(); // зберегти новий період локально
     // сповістити і перейти в історію
     flashBadge("Звіт підписано ✓", 2500);
     renderList();
