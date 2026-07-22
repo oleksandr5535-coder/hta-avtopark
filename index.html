@@ -670,6 +670,8 @@ if(window.supabase && window.supabase.createClient){
 let sbCurrentInspectionId = null; // id рядка у таблиці inspections (одна відкрита чернетка)
 let sbSaveTimer = null;
 let sbSigning = false; // блокує автозбереження на час підпису
+let dirtyPlates = {};  // авто, змінені на ЦЬОМУ пристрої (тільки їх перезаписуємо в БД)
+let sbForceReplace = false; // повна заміна cars (після "Очистити тиждень")
 
 function setBadge(text, cls){
   const el=document.getElementById("syncBadge");
@@ -815,19 +817,41 @@ async function sbSaveNow(){
 // Жорстке збереження (кидає помилку) — потрібне перед підписом
 async function sbSaveStrict(){
   if(!sb) throw new Error("Немає з'єднання з базою даних.");
+  const light = carsLightweight();
   const payload = {
     date_from: settings.from,
     date_to:   settings.to,
     week:      settings.week,
     signer:    signerName || "Іван Бурбан",
-    cars:      carsLightweight(),
+    cars:      light,
     status:    "draft"
   };
   if(sbCurrentInspectionId){
+    // ЗЛИТТЯ: беремо актуальні cars з БД і кладемо поверх ТІЛЬКИ авто,
+    // змінені на цьому пристрої — інший пристрій нічого не затре
+    if(!sbForceReplace){
+      try{
+        const {data:cur} = await sb.from("inspections").select("cars")
+          .eq("id", sbCurrentInspectionId).maybeSingle();
+        if(cur && cur.cars){
+          const merged = Object.assign({}, cur.cars);
+          Object.keys(dirtyPlates).forEach(p=>{
+            if(light[p]!==undefined) merged[p]=light[p];
+            else delete merged[p];
+          });
+          // локально теж підтягнути чужі оновлення (крім своїх правок)
+          Object.entries(cur.cars).forEach(([p,c])=>{
+            if(!dirtyPlates[p] && data[p]===undefined) data[p]=c;
+          });
+          payload.cars = merged;
+        }
+      }catch(e){ console.warn("merge skip:", e); }
+    }
     // ВАЖЛИВО: .eq("status","draft") — підписаний звіт неможливо випадково повернути в чернетку
     const {error} = await sb.from("inspections").update(payload)
       .eq("id", sbCurrentInspectionId).eq("status","draft");
     if(error) throw error;
+    sbForceReplace = false;
   }else{
     const {data:ins, error} = await sb.from("inspections").insert(payload).select("id").single();
     if(error) throw error;
@@ -2402,6 +2426,8 @@ function loadSession(){
   return {};
 }
 function saveData(){
+  // позначаємо авто, яке зараз редагується, як "змінене цим пристроєм"
+  if(typeof currentPlate!=="undefined" && currentPlate) dirtyPlates[currentPlate]=true;
   // локальний резерв (якщо офлайн)
   try{ localStorage.setItem(DATA_KEY, JSON.stringify({from:settings.from,to:settings.to,week:settings.week,cars:data})); }catch(e){}
   // хмара з дебаунсом
@@ -3349,6 +3375,7 @@ document.getElementById("signConfirm").onclick=async()=>{
     lastSignStamp = null;
     // локальний резерв теж прибираємо
     try{ localStorage.removeItem(DATA_KEY); }catch(e){}
+    dirtyPlates = {}; // новий тиждень — з чистого аркуша
     // запропонувати наступний період: наступний тиждень пн-пт, тиждень +1
     advancePeriod();
     dateFrom.value = settings.from;
@@ -3385,6 +3412,8 @@ document.getElementById("clearCancel").onclick=()=>{
 };
 document.getElementById("clearConfirm").onclick=()=>{
   document.getElementById("clearModal").classList.remove("show");
+  sbForceReplace = true;  // стираємо все, а не зливаємо
+  dirtyPlates = {};
   // стерти всі оцінки/фото, лишити список авто
   data={};
   lastSignStamp=null;
