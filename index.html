@@ -1025,14 +1025,6 @@ function formatSignedAt(iso){
 // відновлення посилань на фото зі сховища (після збоїв перезапису)
 async function historyRepairPhotos(r){
   if(!sb || !r || !r.id) return false;
-  // чи є "заглушки" замість фото?
-  let need=false;
-  Object.values(r.cars||{}).forEach(c=>{
-    (c.photos||[]).forEach(it=>{
-      if(it && typeof it==="object" && it.pending) need=true;
-    });
-  });
-  if(!need) return false;
   try{
     const {data:files, error} = await sb.storage.from("photos").list(r.id, {limit:200});
     if(error || !files || !files.length) return false;
@@ -1045,20 +1037,36 @@ async function historyRepairPhotos(r){
       (byPlate[key]=byPlate[key]||[]).push({idx:+m[2], ts:+m[3], name:f.name});
     });
     let changed=false;
+    const sign = async (name)=>{
+      const path=r.id+"/"+name;
+      const {data:sig, error:se} = await sb.storage.from("photos").createSignedUrl(path, 60*60*24*365*10);
+      return (!se && sig) ? {path, url:sig.signedUrl} : null;
+    };
     for(const [plate,c] of Object.entries(r.cars||{})){
-      if(!c.photos || !c.photos.length) continue;
       const avail=(byPlate[normPlate(plate)]||[]).sort((a,b)=>a.idx-b.idx || a.ts-b.ts);
-      let ai=0;
-      for(let i=0;i<c.photos.length;i++){
-        const it=c.photos[i];
-        if(it && typeof it==="object" && it.url){ continue; }
-        if(it && typeof it==="object" && it.pending){
-          const f=avail[ai++];
-          if(!f) continue;
-          const path=r.id+"/"+f.name;
-          const {data:sig, error:se} = await sb.storage.from("photos").createSignedUrl(path, 60*60*24*365*10);
-          if(!se && sig){ c.photos[i]={path, url:sig.signedUrl}; changed=true; }
+      if(!avail.length) continue;
+      if(!c.photos) c.photos=[];
+      // які файли вже привʼязані (за імʼям у path/url)
+      const used=new Set();
+      c.photos.forEach(it=>{
+        if(it && typeof it==="object" && (it.path||it.url)){
+          avail.forEach(f=>{ if((it.path||it.url).indexOf(f.name)!==-1) used.add(f.name); });
         }
+      });
+      const free = avail.filter(f=>!used.has(f.name));
+      let ai=0;
+      // 1) заповнити заглушки
+      for(let i=0;i<c.photos.length && ai<free.length;i++){
+        const it=c.photos[i];
+        if(it && typeof it==="object" && it.pending){
+          const linked=await sign(free[ai].name);
+          if(linked){ c.photos[i]=linked; used.add(free[ai].name); ai++; changed=true; }
+        }
+      }
+      // 2) додати файли, на які у звіті взагалі не лишилось місць
+      for(; ai<free.length; ai++){
+        const linked=await sign(free[ai].name);
+        if(linked){ c.photos.push(linked); changed=true; }
       }
     }
     if(changed){
