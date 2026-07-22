@@ -587,6 +587,8 @@
       <input type="number" id="cfgSvcDays" min="1" placeholder="30">
       <label class="t-lab">Омивач — мінімальний залишок (л):</label>
       <input type="number" id="cfgWasherL" min="0" placeholder="10">
+      <label class="t-lab" style="margin-top:16px;">Ім'я та прізвище менеджера (підписує звіти):</label>
+      <input type="text" id="cfgSigner" placeholder="напр. Іван Бурбан">
       <button class="t-save" id="cfgSaveBtn" style="margin-top:14px;">Зберегти ✓</button>
     </div>
     <div class="cs-empty" style="text-align:left;font-size:13px;padding:4px 2px;">
@@ -722,6 +724,7 @@ async function onLoggedIn(){
     if(typeof renderManage==="function") renderManage();
     // пороги попереджень + перевірка термінів — банер угорі
     await sbLoadAlertCfg();
+    if(alertCfg.signer) signerName = alertCfg.signer;
     notifCheck();
   }catch(e){
     console.error(e);
@@ -2208,14 +2211,18 @@ function cfgRender(){
   document.getElementById("cfgSvcKm").value = alertCfg.svcKm;
   document.getElementById("cfgSvcDays").value = alertCfg.svcDays;
   document.getElementById("cfgWasherL").value = alertCfg.washerL;
+  document.getElementById("cfgSigner").value = alertCfg.signer || signerName || "";
 }
 async function cfgSave(){
   const v=(id,def)=>{ const n=parseFloat(document.getElementById(id).value); return (n&&n>0)?n:def; };
+  const signerVal = document.getElementById("cfgSigner").value.trim();
   alertCfg = {
     insDays: v("cfgInsDays",30), toDays: v("cfgToDays",30),
     oilKm: v("cfgOilKm",1000), svcKm: v("cfgSvcKm",1000),
-    svcDays: v("cfgSvcDays",30), washerL: v("cfgWasherL",10)
+    svcDays: v("cfgSvcDays",30), washerL: v("cfgWasherL",10),
+    signer: signerVal || alertCfg.signer || signerName
   };
+  if(alertCfg.signer) signerName = alertCfg.signer;
   if(!sb){ alert("Немає з'єднання з базою."); return; }
   const btn=document.getElementById("cfgSaveBtn");
   btn.disabled=true; const old=btn.textContent; btn.textContent="Зберігаю…";
