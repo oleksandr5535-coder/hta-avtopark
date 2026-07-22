@@ -848,11 +848,16 @@ function dataUrlToBlob(dataUrl){
   return new Blob([arr], {type:mime});
 }
 // завантажити одне фото, повернути публічний URL
+// номер в ASCII для шляхів сховища (кирилиця не завжди приймається як ключ)
+const PLATE_C2L = {"А":"A","В":"B","С":"C","Е":"E","Н":"H","І":"I","К":"K","М":"M","О":"O","Р":"P","Т":"T","Х":"X","У":"Y"};
+function storSafePlate(p){
+  return normPlate(p).split("").map(ch=>PLATE_C2L[ch]||ch).join("").replace(/[^A-Za-z0-9_-]/g,"");
+}
 async function sbUploadPhoto(dataUrl, inspectionId, plate, index){
   const blob = dataUrlToBlob(dataUrl);
   // шлях: <inspection_id>/<PLATE>_<idx>_<timestamp>.jpg — унікальний
   const stamp = Date.now();
-  const path = inspectionId+"/"+plate+"_"+index+"_"+stamp+".jpg";
+  const path = inspectionId+"/"+storSafePlate(plate)+"_"+index+"_"+stamp+".jpg";
   const {error} = await sb.storage.from("photos").upload(path, blob, {
     contentType: blob.type,
     upsert: false
@@ -1017,6 +1022,52 @@ function formatSignedAt(iso){
     return String(d.getDate()).padStart(2,"0")+"."+String(d.getMonth()+1).padStart(2,"0")+"."+d.getFullYear()+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
   }catch(e){ return iso; }
 }
+// відновлення посилань на фото зі сховища (після збоїв перезапису)
+async function historyRepairPhotos(r){
+  if(!sb || !r || !r.id) return false;
+  // чи є "заглушки" замість фото?
+  let need=false;
+  Object.values(r.cars||{}).forEach(c=>{
+    (c.photos||[]).forEach(it=>{
+      if(it && typeof it==="object" && it.pending) need=true;
+    });
+  });
+  if(!need) return false;
+  try{
+    const {data:files, error} = await sb.storage.from("photos").list(r.id, {limit:200});
+    if(error || !files || !files.length) return false;
+    // згрупувати файли за номером авто: "<PLATE>_<idx>_<ts>.jpg"
+    const byPlate={};
+    files.forEach(f=>{
+      const m=f.name.match(/^(.+)_(\d+)_(\d+)\.(jpe?g|png)$/i);
+      if(!m) return;
+      const key=normPlate(m[1]);
+      (byPlate[key]=byPlate[key]||[]).push({idx:+m[2], ts:+m[3], name:f.name});
+    });
+    let changed=false;
+    for(const [plate,c] of Object.entries(r.cars||{})){
+      if(!c.photos || !c.photos.length) continue;
+      const avail=(byPlate[normPlate(plate)]||[]).sort((a,b)=>a.idx-b.idx || a.ts-b.ts);
+      let ai=0;
+      for(let i=0;i<c.photos.length;i++){
+        const it=c.photos[i];
+        if(it && typeof it==="object" && it.url){ continue; }
+        if(it && typeof it==="object" && it.pending){
+          const f=avail[ai++];
+          if(!f) continue;
+          const path=r.id+"/"+f.name;
+          const {data:sig, error:se} = await sb.storage.from("photos").createSignedUrl(path, 60*60*24*365*10);
+          if(!se && sig){ c.photos[i]={path, url:sig.signedUrl}; changed=true; }
+        }
+      }
+    }
+    if(changed){
+      await sb.from("inspections").update({cars:r.cars}).eq("id", r.id);
+    }
+    return changed;
+  }catch(e){ console.warn("repair photos:", e); return false; }
+}
+
 function historyOpen(idx){
   historyCurrent = historyCache[idx];
   if(!historyCurrent) return;
@@ -1041,6 +1092,13 @@ function historyOpen(idx){
   document.getElementById("hDownload").onclick=()=>historyDownloadPdf(historyCurrent);
   document.getElementById("hDelete").onclick=()=>historyDelete(historyCurrent);
   window.scrollTo(0,0);
+  // спробувати відновити фото зі сховища (якщо посилання були втрачені)
+  historyRepairPhotos(historyCurrent).then(changed=>{
+    if(changed){
+      flashBadge("Фото відновлено ✓", 2500);
+      historyOpen(idx); // перемалювати з відновленими фото
+    }
+  });
 }
 
 async function withHistoryState(r, fn){
@@ -2077,7 +2135,7 @@ async function techDocUpload(plate, file){
   btn.disabled=true; const old=btn.textContent; btn.textContent="Завантажую…";
   try{
     const safe = file.name.replace(/[^A-Za-z0-9А-Яа-яЇїІіЄєҐґ._-]+/g,"_");
-    const path = "docs/"+normPlate(plate)+"/"+Date.now()+"_"+safe;
+    const path = "docs/"+storSafePlate(plate)+"/"+Date.now()+"_"+safe;
     const {error} = await sb.storage.from("photos").upload(path, file, {contentType:file.type||"application/octet-stream", upsert:false});
     if(error) throw error;
     const {data:sig, error:sigErr} = await sb.storage.from("photos").createSignedUrl(path, 60*60*24*365*10);
